@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>CONQUEROR DECK</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2314161a'/%3E%3Crect x='2' y='7' width='12' height='5' rx='1' fill='%234aa3c7'/%3E%3Crect x='5' y='4' width='5' height='3' fill='%234fc37b'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #14161a; --panel: #1d2127; --line: #343b45; --ink: #d7dde6;
+  --dim: #79838f; --go: #4fc37b; --warn: #e0b23c; --hot: #e05545;
+  --accent: #4aa3c7;
+}
+* { box-sizing: border-box; margin: 0; touch-action: manipulation; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 14px/1.45 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  min-height: 100vh; padding: 12px;
+}
+main { display: grid; gap: 12px; grid-template-columns: 1fr 260px; max-width: 1100px; margin: 0 auto; }
+@media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+section {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 12px;
+}
+h2 { font-size: 11px; letter-spacing: .12em; color: var(--dim); margin-bottom: 8px; text-transform: uppercase; }
+#feedwrap { padding: 0; overflow: hidden; position: relative; grid-row: span 3; min-height: 260px; }
+#feed { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+#lamp {
+  position: absolute; top: 10px; left: 10px; padding: 3px 10px;
+  border-radius: 4px; font-size: 11px; letter-spacing: .1em;
+  background: #000a; border: 1px solid var(--line);
+}
+#lamp.ok { color: var(--go); } #lamp.bad { color: var(--hot); }
+#padlamp {
+  position: absolute; top: 40px; left: 10px; padding: 3px 10px;
+  border-radius: 4px; font-size: 11px; letter-spacing: .1em;
+  background: #000a; border: 1px solid var(--line); color: var(--dim);
+}
+#padlamp.ok { color: var(--go); }
+#vidreload {
+  position: absolute; top: 10px; right: 10px; z-index: 2;
+  width: 30px; height: 30px; padding: 0; line-height: 1;
+  background: #000a; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 4px; font-size: 16px; cursor: pointer;
+}
+#vidreload:hover { border-color: var(--accent); color: var(--accent); }
+#gpdbg {
+  display: none; position: fixed; bottom: 6px; left: 6px; z-index: 9;
+  font-size: 10px; line-height: 1.4; color: var(--dim); background: #000c;
+  border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px;
+  white-space: pre; pointer-events: none;
+}
+#pad {
+  display: grid; grid-template-columns: repeat(3, 64px); gap: 6px;
+  justify-content: center; user-select: none;
+}
+#pad button, .modes button, #stopbtn, #snapbtn, .bright button {
+  background: #232830; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 5px; font: inherit; padding: 10px 0; cursor: pointer;
+}
+#pad button { height: 52px; font-size: 18px; }
+#pad button.active { background: var(--accent); color: #10222b; }
+#stopbtn { width: 100%; background: #3a1713; border-color: var(--hot); color: var(--hot); font-weight: 700; letter-spacing: .2em; padding: 12px 0; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.modes button.on { border-color: var(--go); color: var(--go); }
+.k { color: var(--dim); font-size: 10px; }
+label { color: var(--dim); font-size: 11px; display: block; margin-top: 8px; }
+label b { color: var(--accent); font-weight: 400; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+#dist { font-size: 26px; color: var(--go); }
+#dist.near { color: var(--hot); }
+.sw { display: flex; gap: 6px; margin-top: 4px; }
+.sw button { flex: 1; height: 26px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.bright { display: flex; gap: 6px; margin-top: 6px; }
+.bright button { flex: 1; padding: 6px 0; }
+.gprow { display: flex; gap: 6px; margin-top: 4px; }
+.gprow select {
+  flex: 1; background: #232830; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 5px; font: inherit; padding: 8px;
+}
+.gprow button { background: #232830; color: var(--ink); border: 1px solid var(--line); border-radius: 5px; font: inherit; padding: 8px 12px; cursor: pointer; }
+#gphint { color: var(--dim); font-size: 10px; margin-top: 6px; }
+footer { color: var(--dim); font-size: 11px; margin-top: 10px; text-align: center; }
+#shotslink { color: var(--accent); font-size: 11px; text-decoration: none; letter-spacing: .06em; }
+#shotslink:hover { text-decoration: underline; }
+#toast {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%) translateY(-16px);
+  background: #000d; border: 1px solid var(--line); color: var(--ink);
+  padding: 8px 14px; border-radius: 6px; font-size: 12px; letter-spacing: .04em;
+  opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20;
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<main>
+  <section id="feedwrap">
+    <img id="feed" alt="camera feed">
+    <span id="lamp" class="bad">LINK DOWN</span>
+    <span id="padlamp">PAD --</span>
+    <button id="vidreload" title="reconnect video (if the feed freezes)">&#8635;</button>
+  </section>
+
+  <section>
+    <h2>Drive <span style="color:var(--dim)">// arrow keys</span></h2>
+    <div id="pad">
+      <button data-d="5">&#8598;</button><button data-d="1">&#8593;</button><button data-d="7">&#8599;</button>
+      <button data-d="3">&#8592;</button><button data-d="9">&#9632;</button><button data-d="4">&#8594;</button>
+      <button data-d="6">&#8601;</button><button data-d="2">&#8595;</button><button data-d="8">&#8600;</button>
+    </div>
+    <p style="margin-top:8px"><button id="stopbtn">STOP</button></p>
+    <label style="margin-top:12px">Gamepad mode</label>
+    <div class="gprow">
+      <select id="gpmode">
+        <option value="simplified">Simplified</option>
+        <option value="manual">Manual</option>
+      </select>
+      <button id="gptoggle" type="button">SIMPLIFIED</button>
+    </div>
+    <div id="gphint"></div>
+  </section>
+
+  <section>
+    <h2>Modes <span style="color:var(--dim)">// number keys</span></h2>
+    <div class="modes">
+      <button data-m="2">OBSTACLE <span class="k">2</span></button><button data-m="3">FOLLOW <span class="k">3</span></button>
+      <button data-m="1">LINE <span class="k">1</span></button><button data-m="0">STANDBY <span class="k">0</span></button>
+    </div>
+    <h2 style="margin-top:12px">Rangefinder</h2>
+    <div id="dist">-- cm</div>
+  </section>
+
+  <section>
+    <h2>Camera <span style="color:var(--dim)">// WASD</span></h2>
+    <label>Pan <b>A / D</b> <input type="range" id="pan" min="0" max="180" value="90"></label>
+    <label>Tilt <b>W / S</b> <input type="range" id="tilt" min="0" max="180" value="90"></label>
+    <label>LED</label>
+    <div class="sw">
+      <button style="background:#e05545" data-rgb="224,85,69"></button>
+      <button style="background:#4fc37b" data-rgb="79,195,123"></button>
+      <button style="background:#4aa3c7" data-rgb="74,163,199"></button>
+      <button style="background:#e0b23c" data-rgb="224,178,60"></button>
+      <button style="background:#222" data-rgb="0,0,0"></button>
+    </div>
+    <div class="bright">
+      <button id="brup">LED +</button><button id="brdn">LED -</button>
+    </div>
+    <p style="margin-top:10px"><button id="snapbtn">SNAPSHOT <span class="k">P</span></button></p>
+    <p style="margin-top:8px"><a id="shotslink" href="#" target="_blank" rel="noopener">OPEN SHOTS &#8599;</a></p>
+  </section>
+</main>
+<footer>CONQUEROR // arrows drive &middot; WASD pan/tilt &middot; space stop &middot; P snapshot &middot; 1 2 3 0 modes</footer>
+<div id="gpdbg"></div>
+<script>
+"use strict";
+const q = new URLSearchParams(location.search);
+const K = q.get("k") || "";
+const kq = K ? "?k=" + K : "";
+let streamUrl, wsUrl, captureUrl, snapUrl, snapsUrl;
+if (q.get("proxy") !== null) {
+  // Same-origin relative paths, served by a multiplexing proxy that fans one
+  // camera connection out to every viewer. Auth is handled out-of-band so no
+  // token ever rides in these URLs: Tailscale gates the remote proxy, and
+  // deck_server sets an HttpOnly session cookie for LAN (sent automatically with
+  // these same-origin requests, incl. the img stream and the ws upgrade).
+  const wsProto = location.protocol === "https:" ? "wss" : "ws";
+  streamUrl = "/stream";
+  wsUrl = `${wsProto}://${location.host}/ws`;
+  captureUrl = "/capture";
+  snapUrl = "/snap";
+  snapsUrl = "/snaps";
+} else {
+  // Direct: from the camera itself derive endpoints from our own origin; served
+  // from elsewhere, pass ?cam=<camera-host> to target its fixed ports.
+  const camHost = q.get("cam") || location.hostname;
+  const port = q.get("cam") ? 80 : Number(location.port || 80);
+  streamUrl = `http://${camHost}:${port + 1}/stream${kq}`;
+  wsUrl = `ws://${camHost}:${port + 2}/ws${kq}`;
+  captureUrl = `http://${camHost}:${port}/capture${kq}`;
+  // Snapshots are saved by the deck server (tools/deck_server.py) that served
+  // this page; it grabs the capture from ?cam and saves to a folder on the host.
+  snapUrl = `/snap?cam=${encodeURIComponent(camHost)}${K ? "&k=" + K : ""}`;
+  snapsUrl = `/snaps${K ? "?k=" + K : ""}`;
+}
+
+const feed = document.getElementById("feed");
+// Reconnect the MJPEG stream with a cache-busting param (fresh connection). Used
+// on load, on error-retry, and by the manual reload button when the feed freezes
+// without erroring (an MJPEG stall does not fire onerror, so auto-retry can't see
+// it; the button lets you un-stick it without reloading the whole page).
+function loadStream() {
+  feed.src = streamUrl + (streamUrl.includes("?") ? "&" : "?") + "r=" + performance.now();
+}
+feed.src = streamUrl;
+feed.onerror = () => setTimeout(loadStream, 2000);
+const vidReload = document.getElementById("vidreload");
+if (vidReload) vidReload.onclick = loadStream;
+
+let ws = null, wsUp = false;
+const lamp = document.getElementById("lamp");
+function connect() {
+  // A malformed cam/host would make `new WebSocket` throw; catch it so a bad URL
+  // never aborts the rest of the page (snapshots, gamepad, controls).
+  try { ws = new WebSocket(wsUrl); }
+  catch (e) { lamp.textContent = "BAD WS URL"; lamp.className = "bad"; return; }
+  ws.onopen = () => { wsUp = true; lamp.textContent = "LINK UP"; lamp.className = "ok"; };
+  ws.onclose = () => { wsUp = false; lamp.textContent = "LINK DOWN"; lamp.className = "bad"; setTimeout(connect, 1500); };
+  ws.onmessage = (e) => {
+    const m = /\{d_(\d+)\}/.exec(e.data);
+    if (m) {
+      const cm = Number(m[1]);
+      const el = document.getElementById("dist");
+      el.textContent = cm + " cm";
+      el.className = cm < 25 ? "near" : "";
+    }
+  };
+}
+connect();
+
+function send(o) { if (wsUp) ws.send(JSON.stringify(o)); }
+
+// ---- Drive: arrow keys + on-screen pad (N102 rocker) ----
+function drive(d) {
+  send({ H: "t", N: 102, D1: d });
+  // Only light a direction when connected; when down, clear the pad so the
+  // highlight never implies a command that send() silently dropped.
+  document.querySelectorAll("#pad button").forEach(b =>
+    b.classList.toggle("active", wsUp && Number(b.dataset.d) === d && d !== 9));
+}
+function clearModes() {
+  document.querySelectorAll(".modes button").forEach(x => x.classList.remove("on"));
+}
+
+setInterval(() => { if (wsUp) ws.send("{Heartbeat}"); }, 1000);
+setInterval(() => send({ H: "d", N: 21, D1: 2 }), 700);
+
+// Pad: press to move, release to stop. Only stop if THIS button is still the
+// active direction; pointercancel covers a touch aborted mid-drive.
+for (const b of document.querySelectorAll("#pad button")) {
+  const d = Number(b.dataset.d);
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); drive(d); });
+  if (d !== 9) {
+    const release = () => { if (b.classList.contains("active")) drive(9); };
+    b.addEventListener("pointerup", release);
+    b.addEventListener("pointerleave", release);
+    b.addEventListener("pointercancel", release);
+  }
+}
+document.getElementById("stopbtn").onclick = () => { drive(9); send({ H: "t", N: 100 }); clearModes(); };
+
+// Stop the tank if the operator leaves the page while a drive is latched.
+addEventListener("visibilitychange", () => { if (document.hidden) drive(9); });
+addEventListener("pagehide", () => drive(9));
+
+// Modes. STANDBY (m=0) sends stop and leaves nothing highlighted.
+function modeClick(m) {
+  send(m === 0 ? { H: "t", N: 100 } : { H: "t", N: 101, D1: m });
+  clearModes();
+  if (m !== 0) {
+    const b = document.querySelector('.modes button[data-m="' + m + '"]');
+    if (b) b.classList.add("on");
+  }
+}
+for (const b of document.querySelectorAll(".modes button")) {
+  b.onclick = () => { b.blur(); modeClick(Number(b.dataset.m)); };
+}
+
+// ---- Camera pan/tilt: WASD keys + sliders, kept in sync ----
+// N5 servo command: D1 1 = pan, 2 = tilt; D2 = angle 0-180. Keys and sliders
+// both call setServo, so the slider always shows the true current angle.
+const panEl = document.getElementById("pan"), tiltEl = document.getElementById("tilt");
+let panVal = 180 - Number(panEl.value), tiltVal = 180 - Number(tiltEl.value);
+// panVal/tiltVal are the true servo angles (correct, sent to hardware as-is).
+// The slider is shown MIRRORED (180 - angle) so the knob travels the same way
+// the camera actually does; dragging maps back through the same mirror.
+function setServo(axis, val) {
+  val = Math.max(0, Math.min(180, Math.round(val)));
+  if (axis === "pan") { panVal = val; panEl.value = 180 - val; send({ H: "t", N: 5, D1: 1, D2: val }); }
+  else { tiltVal = val; tiltEl.value = 180 - val; send({ H: "t", N: 5, D1: 2, D2: val }); }
+}
+panEl.oninput = (e) => setServo("pan", 180 - Number(e.target.value));
+tiltEl.oninput = (e) => setServo("tilt", 180 - Number(e.target.value));
+
+// WASD nudges the servos while held (W/S tilt, A/D pan) and drives the sliders.
+// Signs match the tank's physical servo wiring (verified on hardware): W tilts
+// up, S down, A pans left, D pans right.
+const camKeys = { w: [-1, "tilt"], s: [1, "tilt"], a: [1, "pan"], d: [-1, "pan"] };
+const camHeld = new Set();
+let camTimer = null;
+const CAM_STEP = 3;
+function camTick() {
+  for (const k of camHeld) {
+    const [dir, axis] = camKeys[k];
+    setServo(axis, (axis === "pan" ? panVal : tiltVal) + dir * CAM_STEP);
+  }
+  if (!camHeld.size) { clearInterval(camTimer); camTimer = null; }
+}
+
+// ---- Keyboard: arrows drive (8-way), WASD pan/tilt, space stops ----
+const held = new Set();
+const drivemap = { ArrowUp: "N", ArrowLeft: "W", ArrowDown: "S", ArrowRight: "E" };
+function heldDir() {
+  const n = held.has("N"), s = held.has("S"), w = held.has("W"), e = held.has("E");
+  if (n && w) return 5; if (n && e) return 7;
+  if (s && w) return 6; if (s && e) return 8;
+  if (n) return 1; if (s) return 2; if (w) return 3; if (e) return 4;
+  return 9;
+}
+const typing = (e) => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+addEventListener("keydown", (e) => {
+  if (typing(e)) return;
+  if (e.key === " ") { e.preventDefault(); drive(9); clearModes(); return; }
+  // P = snapshot; 1/2/3/0 = modes, matching the firmware N101/N100 and the IR
+  // remote (1 line, 2 obstacle, 3 follow, 0 standby).
+  if (e.key === "p" || e.key === "P") { e.preventDefault(); if (!e.repeat) snap(); return; }
+  if (/^[0-3]$/.test(e.key)) { e.preventDefault(); if (!e.repeat) modeClick(Number(e.key)); return; }
+  const dk = drivemap[e.key];
+  if (dk) { e.preventDefault(); if (!e.repeat) { held.add(dk); drive(heldDir()); } return; }
+  const ck = e.key.toLowerCase();
+  if (camKeys[ck]) { e.preventDefault(); camHeld.add(ck); if (!camTimer) camTimer = setInterval(camTick, 100); }
+});
+addEventListener("keyup", (e) => {
+  const dk = drivemap[e.key];
+  if (dk) { e.preventDefault(); held.delete(dk); drive(heldDir()); return; }
+  const ck = e.key.toLowerCase();
+  if (camKeys[ck]) { e.preventDefault(); camHeld.delete(ck); }
+});
+
+// ---- LED swatches (N8), brightness (N105), snapshot ----
+for (const b of document.querySelectorAll(".sw button")) {
+  b.onclick = () => {
+    const [r, g, bl] = b.dataset.rgb.split(",").map(Number);
+    send({ H: "t", N: 8, D1: 0, D2: r, D3: g, D4: bl });
+  };
+}
+document.getElementById("brup").onclick = () => send({ H: "t", N: 105, D1: 1 });
+document.getElementById("brdn").onclick = () => send({ H: "t", N: 105, D1: 2 });
+
+// Snapshot: the server (deck_server / proxy) grabs the frame and saves it to a
+// folder on the host, so X never opens a tab mid-drive. A toast confirms; the
+// OPEN SHOTS link opens the saved-shots gallery when you actually want to look.
+let toastTimer = null;
+function toast(msg) {
+  let t = document.getElementById("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 1600);
+}
+async function snap() {
+  try {
+    const r = await fetch(snapUrl, { cache: "no-store" });
+    const j = await r.json();
+    toast(j.ok ? "📸 saved · " + j.count + " shots" : "snapshot failed");
+  } catch (e) { toast("snapshot failed"); }
+}
+document.getElementById("snapbtn").onclick = snap;
+const shotsLink = document.getElementById("shotslink");
+if (shotsLink) shotsLink.href = snapsUrl;
+
+// ---- Gamepad (PS2 DualShock via USB adapter, read in-browser) ----
+// Left stick drives (quantized to the tank's 8-way rocker, sent on change).
+// Right stick pans/tilts (analog speed, throttled). Face buttons: Cross/Start
+// stop, Square obstacle, Triangle standby, Circle snapshot. Cheap PS2 adapters
+// often report a NON-standard axis/button layout - open with ?gpdebug=1 to see
+// live numbers and tell me if anything is mapped wrong; it is a quick remap.
+const GP = { idx: null, dir: 9, tick: 0, prev: [] };
+const GP_DZ = 0.35;      // stick deadzone
+const GP_SPEED = 6;      // degrees per 100ms tick at full right-stick deflection
+const gpLamp = document.getElementById("padlamp");
+const gpDbg = document.getElementById("gpdbg");
+if (q.get("gpdebug") !== null && gpDbg) gpDbg.style.display = "block";
+
+const GP_BTN = {          // button index -> action (standard mapping default)
+  0: () => snap(),                         // Cross  -> snapshot
+  1: () => { drive(9); clearModes(); },   // Circle -> STOP
+  9: () => { drive(9); clearModes(); },   // Start  -> STOP
+  2: () => modeClick(2),                   // Square -> OBSTACLE
+  3: () => setGpMode(gpMode === "manual" ? "simplified" : "manual"), // Triangle -> toggle drive mode
+};
+
+// ---- Gamepad control modes: "cockpit" (default) vs "manual" dual-stick ----
+// Simplified = the original scheme (left stick 8-way drive, right stick pan/tilt).
+// Manual = tank/differential drive: left stick Y drives the LEFT track, right
+// stick Y the RIGHT track (up = forward, down = reverse), sent as one atomic
+// N120 command (custom firmware); the camera moves off the D-pad and the four
+// shoulder buttons so you can aim while both sticks are busy driving.
+// Triangle toggles between the two.
+let gpMode = localStorage.getItem("gpmode") === "manual" ? "manual" : "simplified";
+const gpSel = document.getElementById("gpmode");
+const gpToggle = document.getElementById("gptoggle");
+const gpHint = document.getElementById("gphint");
+
+const GP_TRK_MIN = 150, GP_TRK_MAX = 255;   // PWM: below ~150 a track can stall
+let tankState = null;                        // last N120 (both-track) bucket sent
+
+// Map a stick Y (up = negative) to a track's [speed, dir]: deadzone -> stop,
+// else scale |Y| into 150-255 with dir 1 = forward (stick up), 2 = reverse.
+function stickToTrack(y) {
+  if (Math.abs(y) < GP_DZ) return [0, 0];
+  const dir = y < 0 ? 1 : 2;
+  const t = (Math.min(1, Math.abs(y)) - GP_DZ) / (1 - GP_DZ);
+  return [Math.round(GP_TRK_MIN + t * (GP_TRK_MAX - GP_TRK_MIN)), dir];
+}
+
+// Drive both tracks in ONE atomic N120 command (custom firmware): the UNO sets
+// both motors in a single call, so per-track control never fights the shared
+// TB6612 standby pin. D1/D2 = motor A (RIGHT track) speed/dir, D3/D4 = motor B
+// (LEFT track); dir 1 = fwd, 2 = back, 0 = stop. Resent only when a track's
+// (dir, speed-bucket) changes, so we do not flood the UNO. The stick->track and
+// direction mapping lives here, so left/right or fwd/back can be recalibrated
+// without another reflash.
+function tankDrive(aSp, aDir, bSp, bDir) {
+  const bkt = (d, s) => d === 0 ? "0" : d + ":" + Math.round(s / 15);
+  const key = bkt(aDir, aSp) + "|" + bkt(bDir, bSp);
+  if (key === tankState) return;
+  tankState = key;
+  send({ H: "t", N: 120, D1: aSp, D2: aDir, D3: bSp, D4: bDir });
+}
+
+// Manual-mode camera: D-pad + shoulders nudge pan/tilt while held. Signs match
+// the WASD keys (A pans left = pan+, D pans right = pan-; W tilts up = tilt-,
+// S down = tilt+). Flip any that feel wrong via ?gpdebug=1, same as WASD.
+const GP_CAM = {
+  12: [-1, "tilt"],  // D-pad up    -> tilt up
+  13: [ 1, "tilt"],  // D-pad down  -> tilt down
+  14: [ 1, "pan"],   // D-pad left  -> pan left
+  15: [-1, "pan"],   // D-pad right -> pan right
+  4:  [ 1, "pan"],   // L1 -> pan left  (matches D-pad left)
+  5:  [-1, "pan"],   // R1 -> pan right (matches D-pad right)
+  6:  [ 1, "tilt"],  // L2 -> tilt down
+  7:  [-1, "tilt"],  // R2 -> tilt up
+};
+
+// Full stop for both drive schemes; used on disconnect and on a mode switch so
+// nothing latches across the change.
+function gpStop() {
+  GP.dir = 9; tankState = null;
+  drive(9);                                              // rocker stop (cockpit)
+  send({ H: "t", N: 120, D1: 0, D2: 0, D3: 0, D4: 0 });  // both tracks stop (manual)
+}
+
+function setGpMode(m) {
+  gpMode = m === "manual" ? "manual" : "simplified";
+  try { localStorage.setItem("gpmode", gpMode); } catch (_) {}
+  if (gpSel) gpSel.value = gpMode;
+  if (gpToggle) gpToggle.textContent = gpMode === "manual" ? "MANUAL" : "SIMPLIFIED";
+  if (gpHint) gpHint.textContent = gpMode === "manual"
+    ? "L / R sticks = tracks · D-pad + L1/R1/L2/R2 = camera"
+    : "L-stick = drive · R-stick = pan/tilt";
+  gpStop();
+}
+if (gpSel) gpSel.onchange = () => setGpMode(gpSel.value);
+if (gpToggle) gpToggle.onclick = () => setGpMode(gpMode === "manual" ? "simplified" : "manual");
+setGpMode(gpMode);
+
+function stickDir(x, y) {
+  if (Math.hypot(x, y) < GP_DZ) return 9;
+  const up = y < -GP_DZ, dn = y > GP_DZ, lf = x < -GP_DZ, rt = x > GP_DZ;
+  if (up && lf) return 5; if (up && rt) return 7;
+  if (dn && lf) return 6; if (dn && rt) return 8;
+  if (up) return 1; if (dn) return 2; if (lf) return 3; if (rt) return 4;
+  return 9;
+}
+
+addEventListener("gamepadconnected", (e) => {
+  GP.idx = e.gamepad.index;
+  if (gpLamp) { gpLamp.textContent = "PAD UP"; gpLamp.className = "ok"; }
+  requestAnimationFrame(gpPoll);
+});
+addEventListener("gamepaddisconnected", (e) => {
+  if (e.gamepad.index === GP.idx) {
+    GP.idx = null; gpStop();
+    if (gpLamp) { gpLamp.textContent = "PAD --"; gpLamp.className = ""; }
+  }
+});
+
+function gpPoll() {
+  const gp = GP.idx === null ? null : navigator.getGamepads()[GP.idx];
+  if (gp) {
+    const now = performance.now();
+    if (gpMode === "manual") {
+      // Dual-stick tank drive in one atomic N120: left stick -> LEFT track
+      // (motor B), right stick -> RIGHT track (motor A).
+      const [bSp, bDir] = stickToTrack(gp.axes[1] || 0);   // left stick  -> B (left)
+      const [aSp, aDir] = stickToTrack(gp.axes[3] || 0);   // right stick -> A (right)
+      tankDrive(aSp, aDir, bSp, bDir);
+      // Camera off D-pad + shoulders, nudged while held (throttled like WASD).
+      if (now - GP.tick > 100) {
+        GP.tick = now;
+        for (const i in GP_CAM) {
+          const btn = gp.buttons[i];
+          if (btn && btn.pressed) {
+            const [d, axis] = GP_CAM[i];
+            setServo(axis, (axis === "pan" ? panVal : tiltVal) + d * CAM_STEP);
+          }
+        }
+      }
+    } else {
+      // Simplified: left stick -> drive, only when the 8-way direction changes.
+      const dir = stickDir(gp.axes[0] || 0, gp.axes[1] || 0);
+      if (dir !== GP.dir) { drive(dir); GP.dir = dir; }
+      // Right stick -> analog pan/tilt, throttled. Signs match the tank wiring
+      // (stick right pans right, stick up tilts up), same as the WASD keys.
+      if (now - GP.tick > 100) {
+        GP.tick = now;
+        const rx = gp.axes[2] || 0, ry = gp.axes[3] || 0;
+        if (Math.abs(rx) > GP_DZ) setServo("pan", panVal - rx * GP_SPEED);
+        if (Math.abs(ry) > GP_DZ) setServo("tilt", tiltVal + ry * GP_SPEED);
+      }
+    }
+    // Buttons: fire on the press edge only (both modes; STOP always available).
+    gp.buttons.forEach((b, i) => {
+      if (b.pressed && !GP.prev[i] && GP_BTN[i]) GP_BTN[i]();
+      GP.prev[i] = b.pressed;
+    });
+    if (gpDbg && gpDbg.style.display !== "none") {
+      const ax = gp.axes.map((a, i) => i + ":" + a.toFixed(2)).join(" ");
+      const bt = gp.buttons.map((b, i) => b.pressed ? i : "").filter(x => x !== "").join(",");
+      gpDbg.textContent = "axes " + ax + "\nbtns " + (bt || "-") + "\nmode " + gpMode + "\n" + gp.id;
+    }
+    requestAnimationFrame(gpPoll);
+  }
+}
+</script>
+</body>
+</html>

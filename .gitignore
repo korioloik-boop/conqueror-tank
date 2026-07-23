@@ -1,0 +1,20 @@
+# Secrets: never commit real WiFi / token values
+esp32-cam-sta/secrets.h
+
+# Firmware build output
+build/
+*.bin
+*.elf
+*.hex
+*.eep
+
+# Python
+__pycache__/
+*.pyc
+
+# Netlify deploy state
+.netlify/
+
+# Editor / OS cruft
+.vscode/
+.DS_Store

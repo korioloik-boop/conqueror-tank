@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Conqueror // Obstacle-Avoidance Tuner</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==">
+<meta name="theme-color" content="#0c0f11">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0c0f11;
+    --bg2:#12171a;
+    --panel:#141a1e;
+    --panel2:#0f1418;
+    --line:#263037;
+    --line2:#1b2329;
+    --ink:#e7ede9;
+    --muted:#7f9088;
+    --dim:#54635c;
+    --amber:#ffb300;
+    --amber-soft:#3a2c05;
+    --right:#ffb300;   /* right spin */
+    --left:#38d6c4;    /* left spin  */
+    --back:#ff5d47;    /* reverse    */
+    --measure:#5a6b62; /* re-ping    */
+    --grid:rgba(56,214,196,.05);
+    --glow:0 0 0 1px rgba(255,179,0,.25), 0 0 22px -4px rgba(255,179,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:
+      radial-gradient(1200px 700px at 80% -10%, #16211f 0%, transparent 55%),
+      repeating-linear-gradient(0deg, transparent 0 2px, rgba(0,0,0,.14) 2px 3px),
+      var(--bg);
+    color:var(--ink);
+    font-family:"IBM Plex Mono",ui-monospace,monospace;
+    font-size:14px;
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  .wrap{max-width:1200px;margin:0 auto;padding:26px 22px 60px}
+
+  /* ---------- header ---------- */
+  header.bar{
+    display:flex;align-items:flex-end;justify-content:space-between;gap:20px;
+    border:1px solid var(--line);
+    border-top:2px solid var(--amber);
+    background:linear-gradient(180deg,var(--bg2),var(--panel2));
+    padding:16px 20px;flex-wrap:wrap;
+  }
+  .brand{display:flex;flex-direction:column;gap:2px}
+  .brand .kick{font-family:"Chakra Petch";letter-spacing:.32em;font-size:11px;color:var(--amber);text-transform:uppercase}
+  .brand h1{font-family:"Chakra Petch";font-weight:700;font-size:clamp(20px,3.4vw,30px);margin:0;letter-spacing:.02em;text-transform:uppercase}
+  .brand .sub{color:var(--muted);font-size:12px}
+  .readout{display:flex;gap:26px;flex-wrap:wrap}
+  .readout .cell{text-align:right}
+  .readout .cell .k{font-family:"Chakra Petch";font-size:10px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+  .readout .cell .v{font-size:19px;color:var(--amber);font-weight:600}
+  .readout .cell .v small{color:var(--muted);font-size:12px;font-weight:400}
+
+  /* ---------- layout ---------- */
+  main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;margin-top:16px}
+  @media (max-width:880px){ main{grid-template-columns:1fr} }
+  .col{display:flex;flex-direction:column;gap:16px;min-width:0}
+
+  .panel{border:1px solid var(--line);background:var(--panel);position:relative}
+  .panel > .head{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    padding:10px 14px;border-bottom:1px solid var(--line2);background:var(--panel2);
+  }
+  .panel > .head .t{font-family:"Chakra Petch";font-weight:600;letter-spacing:.16em;font-size:12px;text-transform:uppercase;color:var(--ink)}
+  .panel > .head .tag{font-size:10px;letter-spacing:.14em;color:var(--dim);text-transform:uppercase}
+  .panel > .body{padding:14px}
+
+  /* ---------- controls ---------- */
+  .ctrl{padding:11px 2px;border-bottom:1px dashed var(--line2)}
+  .ctrl:last-child{border-bottom:0}
+  .ctrl .row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
+  .ctrl .name{font-family:"Chakra Petch";letter-spacing:.06em;font-size:13px;color:var(--ink)}
+  .ctrl .name b{color:var(--amber);font-weight:600}
+  .ctrl .val{font-size:15px;color:var(--amber);font-weight:600;font-variant-numeric:tabular-nums}
+  .ctrl .val small{color:var(--muted);font-weight:400;font-size:11px}
+  .ctrl .hint{font-size:11px;color:var(--dim);margin-top:6px}
+  .seg-dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;vertical-align:baseline}
+
+  input[type=range]{
+    -webkit-appearance:none;appearance:none;width:100%;height:26px;background:transparent;cursor:pointer;margin:0;
+  }
+  input[type=range]::-webkit-slider-runnable-track{height:4px;background:linear-gradient(90deg,var(--acc,var(--amber)) 0 var(--fill,0%),var(--line) var(--fill,0%) 100%);border-radius:2px}
+  input[type=range]::-moz-range-track{height:4px;background:var(--line);border-radius:2px}
+  input[type=range]::-moz-range-progress{height:4px;background:var(--acc,var(--amber));border-radius:2px}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:3px;background:#0c0f11;border:2px solid var(--acc,var(--amber));box-shadow:var(--glow)}
+  input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:3px;background:#0c0f11;border:2px solid var(--acc,var(--amber));box-shadow:var(--glow)}
+  input[type=range].warn{--acc:var(--back)}
+
+  /* toggle */
+  .toggle{display:flex;align-items:center;gap:12px}
+  .switch{position:relative;width:52px;height:26px;border:1px solid var(--line);background:var(--panel2);border-radius:3px;flex:0 0 auto;cursor:pointer;transition:.18s}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;background:var(--dim);border-radius:2px;transition:.18s}
+  .switch[aria-checked=true]{background:var(--amber-soft);border-color:var(--amber)}
+  .switch[aria-checked=true]::after{left:29px;background:var(--amber);box-shadow:var(--glow)}
+
+  /* ---------- radar ---------- */
+  .radar-wrap{display:flex;justify-content:center;padding:6px 0 2px}
+  svg.radar{width:100%;max-width:340px;height:auto;display:block}
+  .radar .sweep{transform-origin:150px 176px;animation:sweep 4.4s linear infinite}
+  @keyframes sweep{from{transform:rotate(-62deg)}to{transform:rotate(62deg)}}
+
+  /* ---------- timeline ---------- */
+  .tl-legend{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;font-size:11px;color:var(--muted)}
+  .tl-legend .li{display:flex;align-items:center;gap:6px}
+  .track{display:flex;width:100%;height:74px;border:1px solid var(--line2);background:
+    repeating-linear-gradient(90deg,transparent 0 39px, var(--grid) 39px 40px), var(--panel2);overflow:hidden}
+  .seg{position:relative;display:flex;align-items:flex-end;min-width:0;border-right:1px solid rgba(0,0,0,.35);transition:flex-basis .18s ease, width .18s ease}
+  .seg .lab{padding:5px 6px;font-size:10px;letter-spacing:.04em;line-height:1.25;color:#0c0f11;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .seg.measure .lab{color:var(--ink)}
+  .seg .lab .ms{opacity:.72;font-weight:400}
+  .axis{display:flex;justify-content:space-between;margin-top:6px;font-size:10px;color:var(--dim)}
+  .note{font-size:11px;color:var(--muted);margin-top:12px;border-left:0}
+  .note b{color:var(--amber);font-weight:600}
+  .fn{display:flex;flex-direction:column;gap:2px;padding:9px 0;border-bottom:1px dashed var(--line2)}
+  .fn:last-child{border-bottom:0}
+  .fn .sym{font-family:"Chakra Petch";font-size:12px;letter-spacing:.03em;color:var(--amber)}
+  .fn .fix{font-size:12px;color:var(--muted)}
+  .fn .fix b{color:var(--ink);font-weight:600}
+
+  /* ---------- io panel ---------- */
+  .presets{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .btn{
+    font-family:"Chakra Petch";letter-spacing:.1em;text-transform:uppercase;font-size:11px;font-weight:600;
+    background:var(--panel2);color:var(--ink);border:1px solid var(--line);padding:9px 13px;cursor:pointer;transition:.15s
+  }
+  .btn:hover{border-color:var(--amber);color:var(--amber)}
+  .btn.primary{background:var(--amber);color:#0c0f11;border-color:var(--amber)}
+  .btn.primary:hover{background:#ffc23d;color:#0c0f11}
+  .btn.on{border-color:var(--amber);color:var(--amber);box-shadow:var(--glow)}
+  .io-grid{display:grid;grid-template-columns:1fr;gap:14px}
+  .export-box{
+    width:100%;min-height:150px;resize:vertical;background:#080b0d;color:var(--left);
+    border:1px solid var(--line);padding:12px;font-family:"IBM Plex Mono",monospace;font-size:12px;line-height:1.55;white-space:pre;overflow:auto
+  }
+  .io-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .io-actions .msg{font-size:11px;color:var(--amber);margin-left:auto}
+  .import-row{display:flex;gap:8px}
+  .import-in{flex:1;background:#080b0d;color:var(--ink);border:1px solid var(--line);padding:9px 11px;font-family:"IBM Plex Mono",monospace;font-size:12px}
+  .import-in::placeholder{color:var(--dim)}
+  footer{margin-top:26px;color:var(--dim);font-size:11px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;border-top:1px solid var(--line2);padding-top:14px}
+  .dirty-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--dim);margin-right:6px;vertical-align:middle}
+  .dirty .dirty-dot{background:var(--back);box-shadow:0 0 8px var(--back)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="bar">
+    <div class="brand">
+      <span class="kick">Conqueror // Obstacle-Avoidance</span>
+      <h1>Field Tuner</h1>
+      <span class="sub">TB6612 build 20220311 · tune, export, hand to Claude to flash</span>
+    </div>
+    <div class="readout">
+      <div class="cell"><div class="k">Trigger</div><div class="v" id="ro-trig">22 <small>cm</small></div></div>
+      <div class="cell"><div class="k">Cycle</div><div class="v" id="ro-cycle">2400 <small>ms</small></div></div>
+      <div class="cell"><div class="k">Profile</div><div class="v" id="ro-profile" style="font-size:15px">EXPLORER</div></div>
+    </div>
+  </header>
+
+  <main>
+    <!-- LEFT: controls -->
+    <div class="col">
+      <section class="panel">
+        <div class="head"><span class="t">Detection</span><span class="tag">when + how it senses</span></div>
+        <div class="body">
+          <div class="ctrl">
+            <div class="row"><span class="name">Trigger distance</span><span class="val" id="v-trigger">22 <small>cm</small></span></div>
+            <input type="range" id="s-trigger" min="5" max="40" step="1" value="22" aria-label="Trigger distance cm">
+            <div class="hint">How close an obstacle gets before it reacts. Higher = reacts earlier, more room to avoid. Lower = braver, riskier.</div>
+          </div>
+          <div class="ctrl">
+            <div class="row"><span class="name">No-echo = clear</span></div>
+            <div class="toggle">
+              <div class="switch" id="s-noecho" role="switch" aria-checked="true" tabindex="0"></div>
+              <span class="hint" style="margin:0">Treat "no echo" (open space, sensor reads 0) as clear instead of an obstacle. Stops it spinning and freezing in the open. Keep ON.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="head"><span class="t">Turn Choreography</span><span class="tag">the escape dance</span></div>
+        <div class="body">
+          <div class="ctrl">
+            <div class="row"><span class="name"><span class="seg-dot" style="background:var(--right)"></span>Right spin · first</span><span class="val" id="v-right1">400 <small>ms</small></span></div>
+            <input type="range" id="s-right1" min="0" max="1200" step="10" value="400" aria-label="Right first ms">
+          </div>
+          <div class="ctrl">
+            <div class="row"><span class="name"><span class="seg-dot" style="background:var(--left)"></span>Left spin · big sweep</span><span class="val" id="v-left">600 <small>ms</small></span></div>
+            <input type="range" id="s-left" min="0" max="1600" step="10" value="600" aria-label="Left sweep ms">
+            <div class="hint">The main pirouette culprit. Pull this down first if it spins around in a hallway.</div>
+          </div>
+          <div class="ctrl">
+            <div class="row"><span class="name"><span class="seg-dot" style="background:var(--right)"></span>Right spin · second</span><span class="val" id="v-right2">400 <small>ms</small></span></div>
+            <input type="range" id="s-right2" min="0" max="1200" step="10" value="400" aria-label="Right second ms">
+          </div>
+          <div class="ctrl">
+            <div class="row"><span class="name"><span class="seg-dot" style="background:var(--back)"></span>Reverse · back out</span><span class="val" id="v-backup">450 <small>ms</small></span></div>
+            <input type="range" id="s-backup" min="0" max="1200" step="10" value="450" aria-label="Reverse ms">
+          </div>
+          <div class="ctrl">
+            <div class="row"><span class="name"><span class="seg-dot" style="background:var(--left)"></span>Left spin · final</span><span class="val" id="v-left2">250 <small>ms</small></span></div>
+            <input type="range" id="s-left2" min="0" max="1000" step="10" value="250" aria-label="Left final ms">
+          </div>
+          <div class="ctrl">
+            <div class="row"><span class="name">Turn speed</span><span class="val" id="v-speed">250 <small>/255</small></span></div>
+            <input type="range" id="s-speed" min="120" max="255" step="5" value="250" aria-label="Turn speed">
+            <div class="hint" id="speed-hint">Pivot power. Below ~180 one track can stall from a standstill (the one-track artifact). Kept at 250.</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- RIGHT: visualizations -->
+    <div class="col">
+      <section class="panel">
+        <div class="head"><span class="t">Trigger Radar</span><span class="tag" id="radar-tag">reacts at 22 cm</span></div>
+        <div class="body">
+          <div class="radar-wrap">
+            <svg class="radar" viewBox="0 0 300 200" role="img" aria-label="Top-down view of trigger distance">
+              <defs>
+                <linearGradient id="sweepgrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="var(--left)" stop-opacity="0.28"/>
+                  <stop offset="1" stop-color="var(--left)" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <!-- range rings -->
+              <g id="rings" fill="none" stroke="var(--line)" stroke-width="1"></g>
+              <g id="ringlabels" fill="var(--dim)" font-family="IBM Plex Mono" font-size="8"></g>
+              <!-- sweep -->
+              <g class="sweep"><path d="M150,176 L150,20 A156,156 0 0 1 150,20 Z" fill="url(#sweepgrad)"/>
+                <line x1="150" y1="176" x2="150" y2="24" stroke="var(--left)" stroke-width="1" opacity=".5"/></g>
+              <!-- trigger ring -->
+              <path id="trig-arc" fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="4 4"/>
+              <text id="trig-text" fill="var(--amber)" font-family="IBM Plex Mono" font-size="10" text-anchor="middle"></text>
+              <!-- tank -->
+              <g transform="translate(150,176)">
+                <rect x="-13" y="-9" width="26" height="18" rx="2" fill="#0c0f11" stroke="var(--amber)" stroke-width="1.5"/>
+                <rect x="-15" y="-10" width="4" height="20" rx="1" fill="var(--dim)"/>
+                <rect x="11" y="-10" width="4" height="20" rx="1" fill="var(--dim)"/>
+                <line x1="0" y1="-9" x2="0" y2="-16" stroke="var(--amber)" stroke-width="1.5"/>
+              </g>
+            </svg>
+          </div>
+          <div class="note">The rangefinder is <b>fixed forward</b> and the beam is narrow. Avoidance works by <b>turning the whole tank until "straight ahead" reads clear</b>, then driving. That is why turns must be big enough to actually point at open space.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="head"><span class="t">Escape Sequence</span><span class="tag">obstacle → clear</span></div>
+        <div class="body">
+          <div class="tl-legend">
+            <span class="li"><span class="seg-dot" style="background:var(--right)"></span>right spin</span>
+            <span class="li"><span class="seg-dot" style="background:var(--left)"></span>left spin</span>
+            <span class="li"><span class="seg-dot" style="background:var(--back)"></span>reverse</span>
+            <span class="li"><span class="seg-dot" style="background:var(--measure)"></span>re-ping (stop &amp; check)</span>
+          </div>
+          <div class="track" id="track"></div>
+          <div class="axis"><span>0 ms</span><span id="ax-mid"></span><span id="ax-end"></span></div>
+          <div class="note">At every <b>re-ping</b>, if straight-ahead reads clear it drops the dance and drives forward. Full loop repeats every <b id="cycle-note">2400</b> ms while still blocked.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="head"><span class="t">Field Notes</span><span class="tag">reading the tank</span></div>
+        <div class="body">
+          <div class="fn"><span class="sym">Rams into stuff</span><span class="fix">turns too small: bump Right / Left up, or raise the trigger for more room.</span></div>
+          <div class="fn"><span class="sym">Pirouettes / spins in a hallway</span><span class="fix">turns too big: pull the big <b>Left sweep</b> down first, then the others.</span></div>
+          <div class="fn"><span class="sym">Wanders into the open and freezes</span><span class="fix">keep <b>No-echo = clear</b> ON. If it still happens, the trigger is too high and it is reacting to far walls, so lower it.</span></div>
+          <div class="fn"><span class="sym">One track stalls right after a turn</span><span class="fix">turn speed too low: keep it at or above ~190 (250 is safe).</span></div>
+          <div class="fn"><span class="sym">Reacts too late / clips corners</span><span class="fix">raise the trigger distance so it senses sooner.</span></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- IO -->
+  <section class="panel" style="margin-top:16px">
+    <div class="head"><span class="t">Config I/O</span><span class="tag">presets · export · import</span></div>
+    <div class="body">
+      <div class="presets">
+        <button class="btn" data-preset="factory">Factory</button>
+        <button class="btn on" data-preset="explorer">Explorer (on tank)</button>
+        <button class="btn" data-preset="cautious">Cautious</button>
+        <button class="btn" data-preset="brave">Brave</button>
+        <span style="flex:1"></span>
+        <button class="btn primary" id="btn-copy">Copy config</button>
+        <button class="btn" id="btn-download">Download .json</button>
+      </div>
+      <div class="io-grid">
+        <textarea class="export-box" id="export" spellcheck="false" readonly></textarea>
+        <div class="io-actions">
+          <div class="import-row" style="flex:1">
+            <input class="import-in" id="import-in" placeholder='Paste a config JSON here to load it back in...' spellcheck="false">
+            <button class="btn" id="btn-import">Load</button>
+          </div>
+          <span class="msg" id="io-msg"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span class="dirty" id="dirty"><span class="dirty-dot"></span><span id="dirty-text">matches EXPLORER build on the tank</span></span>
+    <span>Copy the config and hand it to Claude to compile + flash. Values map 1:1 to the firmware knobs.</span>
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var MEASURE = 100; // fixed re-ping window (ms)
+
+  var PRESETS = {
+    factory:  {trigger:20, noecho:false, speed:250, right1:500, left:1000, right2:500, backup:500, left2:300},
+    explorer: {trigger:22, noecho:true,  speed:250, right1:400, left:600,  right2:400, backup:450, left2:250},
+    cautious: {trigger:28, noecho:true,  speed:250, right1:450, left:800,  right2:450, backup:600, left2:300},
+    brave:    {trigger:15, noecho:true,  speed:250, right1:350, left:550,  right2:350, backup:350, left2:200}
+  };
+  // the build currently flashed on the tank
+  var ON_TANK = Object.assign({}, PRESETS.explorer);
+
+  var state = Object.assign({}, PRESETS.explorer);
+
+  var els = {
+    trigger:  document.getElementById('s-trigger'),
+    right1:   document.getElementById('s-right1'),
+    left:     document.getElementById('s-left'),
+    right2:   document.getElementById('s-right2'),
+    backup:   document.getElementById('s-backup'),
+    left2:    document.getElementById('s-left2'),
+    speed:    document.getElementById('s-speed'),
+    noecho:   document.getElementById('s-noecho')
+  };
+
+  function fillTrack(el){
+    var min = +el.min, max = +el.max, v = +el.value;
+    var pct = ((v-min)/(max-min))*100;
+    el.style.setProperty('--fill', pct.toFixed(1)+'%');
+  }
+
+  function cycle(s){ return s.right1+MEASURE+s.left+MEASURE+s.right2+s.backup+s.left2+MEASURE; }
+
+  // build the segment list with cumulative windows
+  function segments(s){
+    var segs = [
+      {k:'right',   label:'RIGHT',   ms:s.right1},
+      {k:'measure', label:'re-ping', ms:MEASURE},
+      {k:'left',    label:'LEFT',    ms:s.left},
+      {k:'measure', label:'re-ping', ms:MEASURE},
+      {k:'right',   label:'RIGHT',   ms:s.right2},
+      {k:'back',    label:'REVERSE', ms:s.backup},
+      {k:'left',    label:'LEFT',    ms:s.left2},
+      {k:'measure', label:'re-ping', ms:MEASURE}
+    ];
+    var t=0;
+    segs.forEach(function(seg){ seg.start=t; t+=seg.ms; seg.end=t; });
+    return segs;
+  }
+
+  var COLOR = {right:'var(--right)', left:'var(--left)', back:'var(--back)', measure:'var(--measure)'};
+
+  function renderTrack(s){
+    var total = cycle(s) || 1;
+    var track = document.getElementById('track');
+    track.innerHTML='';
+    segments(s).forEach(function(seg){
+      if(seg.ms<=0) return;
+      var d = document.createElement('div');
+      d.className = 'seg '+seg.k;
+      d.style.flex = '0 0 '+((seg.ms/total)*100)+'%';
+      d.style.background = COLOR[seg.k];
+      var wideEnough = (seg.ms/total) > 0.06;
+      d.innerHTML = wideEnough ? '<span class="lab">'+seg.label+'<br><span class="ms">'+seg.ms+'ms</span></span>' : '';
+      d.title = seg.label+' · '+seg.ms+'ms · '+seg.start+'-'+seg.end+'ms';
+      track.appendChild(d);
+    });
+    document.getElementById('ax-mid').textContent = Math.round(total/2)+' ms';
+    document.getElementById('ax-end').textContent = total+' ms';
+    document.getElementById('cycle-note').textContent = total;
+    document.getElementById('ro-cycle').innerHTML = total+' <small>ms</small>';
+  }
+
+  function renderRadar(s){
+    var cx=150, cy=176, maxCm=40, maxR=150;
+    var rings=document.getElementById('rings'), rl=document.getElementById('ringlabels');
+    rings.innerHTML=''; rl.innerHTML='';
+    [10,20,30,40].forEach(function(cm){
+      var r=(cm/maxCm)*maxR;
+      var p=document.createElementNS('http://www.w3.org/2000/svg','path');
+      p.setAttribute('d', arc(cx,cy,r));
+      rings.appendChild(p);
+      var tx=document.createElementNS('http://www.w3.org/2000/svg','text');
+      tx.setAttribute('x', cx+2); tx.setAttribute('y', cy-r+9);
+      tx.textContent=cm; rl.appendChild(tx);
+    });
+    var tr=(s.trigger/maxCm)*maxR;
+    document.getElementById('trig-arc').setAttribute('d', arc(cx,cy,tr));
+    var tt=document.getElementById('trig-text');
+    tt.setAttribute('x', cx); tt.setAttribute('y', cy-tr-4);
+    tt.textContent = s.trigger+' cm';
+    document.getElementById('radar-tag').textContent='reacts at '+s.trigger+' cm';
+  }
+  function arc(cx,cy,r){
+    // 124-degree forward fan (matches a forward-facing sensor), from -62 to +62 deg
+    var a0=(-90-62)*Math.PI/180, a1=(-90+62)*Math.PI/180;
+    var x0=cx+r*Math.cos(a0), y0=cy+r*Math.sin(a0);
+    var x1=cx+r*Math.cos(a1), y1=cy+r*Math.sin(a1);
+    return 'M'+x0.toFixed(1)+','+y0.toFixed(1)+' A'+r.toFixed(1)+','+r.toFixed(1)+' 0 0 1 '+x1.toFixed(1)+','+y1.toFixed(1);
+  }
+
+  function windows(s){
+    var segs = segments(s), parts=[];
+    segs.forEach(function(seg){
+      var tag = seg.k==='measure' ? 'check' : seg.label.toLowerCase();
+      parts.push(tag+' '+seg.start+'-'+seg.end);
+    });
+    return parts.join(' | ');
+  }
+
+  function configText(s){
+    var obj = {
+      trigger_cm: s.trigger,
+      no_echo_clear: !!s.noecho,
+      turn_speed: s.speed,
+      measure_ms: MEASURE,
+      durations_ms: {right1:s.right1, left:s.left, right2:s.right2, backup:s.backup, left2:s.left2}
+    };
+    return '// Conqueror obstacle-avoidance config, hand this to Claude\n'
+      + JSON.stringify(obj, null, 2) + '\n'
+      + '// derived: cycle ' + cycle(s) + 'ms | reset >' + cycle(s) + '\n'
+      + '// windows: ' + windows(s);
+  }
+
+  function sameAsTank(s){
+    return ['trigger','speed','right1','left','right2','backup','left2'].every(function(k){return s[k]===ON_TANK[k];})
+      && (!!s.noecho === !!ON_TANK.noecho);
+  }
+
+  function matchedPreset(s){
+    for(var name in PRESETS){
+      var p=PRESETS[name];
+      var eq = ['trigger','speed','right1','left','right2','backup','left2'].every(function(k){return s[k]===p[k];}) && (!!s.noecho===!!p.noecho);
+      if(eq) return name;
+    }
+    return null;
+  }
+
+  function render(){
+    // sliders + readouts
+    ['trigger','right1','left','right2','backup','left2','speed'].forEach(function(k){
+      els[k].value = state[k]; fillTrack(els[k]);
+    });
+    els.speed.classList.toggle('warn', state.speed < 180);
+    els.noecho.setAttribute('aria-checked', state.noecho ? 'true':'false');
+
+    document.getElementById('v-trigger').innerHTML = state.trigger+' <small>cm</small>';
+    document.getElementById('v-right1').innerHTML = state.right1+' <small>ms</small>';
+    document.getElementById('v-left').innerHTML = state.left+' <small>ms</small>';
+    document.getElementById('v-right2').innerHTML = state.right2+' <small>ms</small>';
+    document.getElementById('v-backup').innerHTML = state.backup+' <small>ms</small>';
+    document.getElementById('v-left2').innerHTML = state.left2+' <small>ms</small>';
+    document.getElementById('v-speed').innerHTML = state.speed+' <small>/255</small>';
+    document.getElementById('ro-trig').innerHTML = state.trigger+' <small>cm</small>';
+    document.getElementById('speed-hint').style.color = state.speed<180 ? 'var(--back)' : 'var(--dim)';
+
+    renderTrack(state);
+    renderRadar(state);
+
+    // profile label
+    var mp = matchedPreset(state);
+    document.getElementById('ro-profile').textContent = mp ? mp.toUpperCase() : 'CUSTOM';
+
+    // export
+    document.getElementById('export').value = configText(state);
+
+    // preset button highlight
+    document.querySelectorAll('.presets .btn[data-preset]').forEach(function(b){
+      b.classList.toggle('on', b.dataset.preset===mp);
+    });
+
+    // dirty state vs tank
+    var dirty = !sameAsTank(state);
+    var d = document.getElementById('dirty');
+    d.classList.toggle('dirty', dirty);
+    document.getElementById('dirty-text').textContent = dirty
+      ? 'differs from the build on the tank; export and hand to Claude to flash'
+      : 'matches the EXPLORER build on the tank';
+  }
+
+  // wire sliders
+  ['trigger','right1','left','right2','backup','left2','speed'].forEach(function(k){
+    els[k].addEventListener('input', function(){ state[k]=+els[k].value; render(); });
+  });
+  // toggle
+  function flip(){ state.noecho=!state.noecho; render(); }
+  els.noecho.addEventListener('click', flip);
+  els.noecho.addEventListener('keydown', function(e){ if(e.key===' '||e.key==='Enter'){e.preventDefault();flip();} });
+
+  // presets
+  document.querySelectorAll('.presets .btn[data-preset]').forEach(function(b){
+    b.addEventListener('click', function(){ state=Object.assign({},PRESETS[b.dataset.preset]); render(); flash('loaded '+b.dataset.preset); });
+  });
+
+  // copy / download / import
+  function flash(msg){ var m=document.getElementById('io-msg'); m.textContent=msg; setTimeout(function(){ if(m.textContent===msg) m.textContent=''; }, 2200); }
+  document.getElementById('btn-copy').addEventListener('click', function(){
+    var t=document.getElementById('export').value;
+    navigator.clipboard && navigator.clipboard.writeText(t).then(function(){flash('copied to clipboard');}, function(){ selectExport(); flash('press Cmd/Ctrl+C'); });
+  });
+  function selectExport(){ var e=document.getElementById('export'); e.removeAttribute('readonly'); e.focus(); e.select(); e.setAttribute('readonly',''); }
+  document.getElementById('btn-download').addEventListener('click', function(){
+    var blob=new Blob([document.getElementById('export').value],{type:'application/json'});
+    var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+    a.download='conqueror-avoidance-'+(matchedPreset(state)||'custom')+'.json'; a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);},1000); flash('downloaded');
+  });
+  document.getElementById('btn-import').addEventListener('click', function(){
+    var raw=document.getElementById('import-in').value.trim();
+    if(!raw){ flash('paste a config first'); return; }
+    try{
+      var j = JSON.parse(raw.replace(/^\/\/.*$/gm,'').trim());
+      var d = j.durations_ms||{};
+      var next = {
+        trigger: clamp(j.trigger_cm, 5,40, state.trigger),
+        noecho: (typeof j.no_echo_clear==='boolean')? j.no_echo_clear : state.noecho,
+        speed: clamp(j.turn_speed,120,255,state.speed),
+        right1: clamp(d.right1,0,1200,state.right1),
+        left: clamp(d.left,0,1600,state.left),
+        right2: clamp(d.right2,0,1200,state.right2),
+        backup: clamp(d.backup,0,1200,state.backup),
+        left2: clamp(d.left2,0,1000,state.left2)
+      };
+      state=next; render(); flash('config loaded');
+    }catch(e){ flash('could not parse JSON'); }
+  });
+  function clamp(v,lo,hi,fb){ v=Number(v); if(!isFinite(v)) return fb; return Math.max(lo,Math.min(hi,Math.round(v))); }
+
+  render();
+})();
+</script>
+</body>
+</html>

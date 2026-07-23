@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Local (LAN) front door for the deck: a token-gated reverse proxy in front of
+the multiplexing tank_proxy, so LAN viewers ALSO share ONE camera connection.
+
+  LAN browser --(?k gate)--> deck_server:8791 --> tank_proxy:8790 (multiplex) --> camera
+
+Every device (LAN via here, or remote via Tailscale straight to tank_proxy)
+funnels through the ONE multiplexing hub in tank_proxy, so the ESP32-S3 never
+sees more than a single stream + ws no matter how many screens are open.
+
+deck_server serves the deck in proxy mode, gates every API path with the tank
+token (LAN security), and forwards stream/ws/capture/control/snap to tank_proxy
+on localhost. The snapshot gallery is served straight from the shared folder.
+
+Env: DECK_PORT (8791), DECK_UPSTREAM (http://127.0.0.1:8790), TANK_TOKEN,
+     SNAP_DIR (~/conqueror-snaps).
+"""
+import asyncio
+import hmac
+import html
+import os
+from urllib.parse import quote
+
+import aiohttp
+from aiohttp import web
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DECK = os.path.join(HERE, "..", "deck", "index.html")
+PORT = int(os.environ.get("DECK_PORT", "8791"))
+UPSTREAM = os.environ.get("DECK_UPSTREAM", "http://127.0.0.1:8790")
+SNAP_DIR = os.path.expanduser(os.environ.get("SNAP_DIR", "~/conqueror-snaps"))
+
+
+def _token():
+    tok = os.environ.get("TANK_TOKEN", "")
+    if tok:
+        return tok
+    try:
+        with open(os.path.join(HERE, "..", "esp32-cam-sta", "secrets.h")) as f:
+            for line in f:
+                if "ACCESS_TOKEN" in line and '"' in line:
+                    return line.split('"')[1]
+    except OSError:
+        pass
+    return ""
+
+
+TOKEN = _token()
+
+
+COOKIE = "tank_session"
+
+
+def _valid(k):
+    # Compare as bytes: hmac.compare_digest raises on non-ASCII str (e.g. a
+    # pasted "…" placeholder), which would 500 instead of cleanly rejecting.
+    return bool(TOKEN) and hmac.compare_digest(k.encode("utf-8", "ignore"), TOKEN.encode("utf-8"))
+
+
+def _authed(request):
+    # Prefer the session cookie (keeps the token out of request URLs / history /
+    # logs); still accept ?k so the entry link works before the cookie is set.
+    return _valid(request.cookies.get(COOKIE, "")) or _valid(request.query.get("k", ""))
+
+
+def _set_cookie(resp):
+    resp.set_cookie(COOKIE, TOKEN, httponly=True, samesite="Strict",
+                    max_age=7 * 24 * 3600, path="/")
+
+
+def _deny():
+    return web.Response(status=403, text="unauthorized")
+
+
+async def index(request):
+    k = request.query.get("k", "")
+    # A valid token in the URL: stash it in an HttpOnly cookie and bounce to a
+    # clean URL, so the token is not left in history / logs / referrer and the
+    # deck's own requests can auth by cookie instead of query string.
+    if k and _valid(k):
+        resp = web.HTTPFound("/?proxy=1")
+        _set_cookie(resp)
+        raise resp
+    if "proxy" not in request.query:
+        raise web.HTTPFound("/?proxy=1")
+    if not _authed(request):
+        return _deny()
+    return web.FileResponse(DECK)
+
+
+async def stream(request):
+    if not _authed(request):
+        return _deny()
+    timeout = aiohttp.ClientTimeout(total=None, sock_read=None, sock_connect=10)
+    async with aiohttp.ClientSession(timeout=timeout) as s:
+        async with s.get(f"{UPSTREAM}/stream") as r:
+            resp = web.StreamResponse(status=r.status, headers={
+                "Content-Type": r.headers.get("Content-Type",
+                                               "multipart/x-mixed-replace;boundary=frame"),
+                "Cache-Control": "no-cache",
+            })
+            await resp.prepare(request)
+            try:
+                async for chunk in r.content.iter_any():
+                    await resp.write(chunk)
+            except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
+                pass
+            return resp
+
+
+async def ws(request):
+    if not _authed(request):
+        return _deny()
+    client = web.WebSocketResponse()
+    await client.prepare(request)
+    session = aiohttp.ClientSession()
+    try:
+        async with session.ws_connect(f"{UPSTREAM}/ws") as up:
+            async def c2u():
+                async for m in client:
+                    if m.type == aiohttp.WSMsgType.TEXT:
+                        await up.send_str(m.data)
+
+            async def u2c():
+                async for m in up:
+                    if m.type == aiohttp.WSMsgType.TEXT:
+                        await client.send_str(m.data)
+
+            await asyncio.gather(c2u(), u2c(), return_exceptions=True)
+    except Exception as e:
+        print("deck ws:", e)
+    finally:
+        await session.close()
+    return client
+
+
+async def capture(request):
+    if not _authed(request):
+        return _deny()
+    async with aiohttp.ClientSession() as s:
+        async with s.get(f"{UPSTREAM}/capture") as r:
+            return web.Response(body=await r.read(), status=r.status,
+                                content_type=r.headers.get("Content-Type", "image/jpeg"))
+
+
+async def control(request):
+    if not _authed(request):
+        return _deny()
+    params = {k: v for k, v in request.query.items() if k != "k"}
+    async with aiohttp.ClientSession() as s:
+        async with s.get(f"{UPSTREAM}/control", params=params) as r:
+            return web.Response(body=await r.read(), status=r.status,
+                                content_type=r.headers.get("Content-Type", "text/plain"))
+
+
+async def snap(request):
+    if not _authed(request):
+        return _deny()
+    async with aiohttp.ClientSession() as s:
+        async with s.get(f"{UPSTREAM}/snap") as r:
+            return web.Response(body=await r.read(), status=r.status,
+                                content_type=r.headers.get("Content-Type", "application/json"))
+
+
+def _shots():
+    os.makedirs(SNAP_DIR, exist_ok=True)
+    return sorted((x for x in os.listdir(SNAP_DIR) if x.endswith(".jpg")), reverse=True)
+
+
+async def snaps(request):
+    if not _authed(request):
+        return _deny()
+    shots = _shots()
+    cards = "\n".join(
+        f'<a class="s" href="/snaps/{quote(n)}" target="_blank" rel="noopener">'
+        f'<img loading="lazy" src="/snaps/{quote(n)}" alt="{html.escape(n)}">'
+        f'<span>{html.escape(n[5:-4])}</span></a>'
+        for n in shots
+    )
+    empty = "" if shots else '<p class="e">No snapshots yet. Press SNAPSHOT or the X button.</p>'
+    page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CONQUEROR SHOTS</title>
+<style>
+:root {{ --bg:#14161a; --panel:#1d2127; --line:#343b45; --ink:#d7dde6; --dim:#79838f; --accent:#4aa3c7; }}
+* {{ box-sizing:border-box; margin:0; }}
+body {{ background:var(--bg); color:var(--ink); font:14px/1.45 "IBM Plex Mono",ui-monospace,Menlo,monospace; padding:16px; }}
+h1 {{ font-size:12px; letter-spacing:.14em; color:var(--dim); text-transform:uppercase; margin-bottom:14px; }}
+h1 b {{ color:var(--accent); font-weight:400; }}
+.g {{ display:grid; gap:10px; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); }}
+.s {{ display:block; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--panel); text-decoration:none; }}
+.s img {{ width:100%; height:135px; object-fit:cover; display:block; background:#000; }}
+.s span {{ display:block; padding:6px 8px; font-size:11px; color:var(--dim); }}
+.e {{ color:var(--dim); }}
+</style></head><body>
+<h1>Conqueror <b>snapshots</b> // {len(shots)} saved</h1>
+<div class="g">{cards}</div>{empty}
+</body></html>"""
+    return web.Response(text=page, content_type="text/html")
+
+
+async def snapfile(request):
+    if not _authed(request):
+        return _deny()
+    name = os.path.basename(request.match_info["name"])
+    fp = os.path.join(SNAP_DIR, name)
+    if not name.endswith(".jpg") or not os.path.isfile(fp):
+        raise web.HTTPNotFound()
+    return web.FileResponse(fp)
+
+
+def main():
+    if not TOKEN:
+        raise SystemExit("no token (set TANK_TOKEN or esp32-cam-sta/secrets.h)")
+    os.makedirs(SNAP_DIR, exist_ok=True)
+    app = web.Application()
+    app.router.add_get("/", index)
+    app.router.add_get("/stream", stream)
+    app.router.add_get("/ws", ws)
+    app.router.add_get("/capture", capture)
+    app.router.add_get("/control", control)
+    app.router.add_get("/snap", snap)
+    app.router.add_get("/snaps", snaps)
+    app.router.add_get("/snaps/{name}", snapfile)
+    print(f"deck server (LAN gate -> {UPSTREAM}): http://0.0.0.0:{PORT}")
+    web.run_app(app, host="0.0.0.0", port=PORT, print=None)
+
+
+if __name__ == "__main__":
+    main()
