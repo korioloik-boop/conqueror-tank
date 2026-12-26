@@ -156,6 +156,15 @@ The ESP32 serves a gzipped copy of `deck/index.html` from
 tools/embed_deck.sh
 ```
 
+## UNO infrared remote receiver
+
+This version omits the physical handheld infrared remote controller and its
+IRremote library to reclaim UNO program storage and SRAM. The optical
+line-following sensors and physical onboard mode button remain, as do the
+existing UART, browser, CLI and rocker command formats. No pin has been
+repurposed. For test coverage and the measured before/after sizes, see
+[TESTING.md](TESTING.md).
+
 ## Roadmap
 
 Planned additions (hardware on the way):

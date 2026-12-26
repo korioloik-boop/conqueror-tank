@@ -132,9 +132,11 @@ AVR heap/stack sampling, known XFAIL cases and reproducible memory baseline.
 - To regenerate the deployed browser page, run `tools/embed_deck.sh` after
   editing `deck/index.html`. The tests compare the decompressed bytes.
 
-Local verification on Arduino AVR core 1.8.6, FastLED 3.6.0, IRremote 2.8.0,
-Servo 1.2.2, Arduino ESP32 core 3.2.1: UNO 31,236 / 32,256 bytes program storage
-and 1,305 / 2,048 static SRAM. S3 1,051,330 / 3,342,336 program storage and
+Local verification on Arduino AVR core 1.8.6, FastLED 3.6.0, Servo 1.2.2:
+UNO 26,214 / 32,256 bytes program storage and 1,051 / 2,048 static SRAM
+after removal of the handheld IR receiver and IRremote dependency. The earlier
+IR-enabled baseline was 31,236 / 32,256 and 1,305 / 2,048 respectively. With
+Arduino ESP32 core 3.2.1: S3 1,051,330 / 3,342,336 program storage and
 53,648 / 327,680 static RAM; WROVER 1,087,402 / 2,097,152 program storage
 and 53,896 / 327,680 static RAM. Static SRAM use is not runtime memory profiling.
 

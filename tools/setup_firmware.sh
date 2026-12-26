@@ -6,7 +6,7 @@ case "${1:-uno}" in
   uno)
     "$cli" core update-index
     "$cli" core install arduino:avr@1.8.6
-    "$cli" lib install "FastLED@3.6.0" "IRremote@2.8.0" "Servo@1.2.2"
+    "$cli" lib install "FastLED@3.6.0" "Servo@1.2.2"
     ;;
   esp32)
     url=https://espressif.github.io/arduino-esp32/package_esp32_index.json

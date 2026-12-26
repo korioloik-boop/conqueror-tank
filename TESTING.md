@@ -142,6 +142,40 @@ bytes, peak 473 host bytes in the exercised workload. Python suite: 44 passed,
 1 xfailed and aiohttp AppKey advisory warnings. A host allocation amount must
 not be interpreted as AVR or ESP firmware SRAM usage.
 
+## Stage 1: remove the unused physical IR receiver only
+
+Removed the handheld IR remote receiver, its decoder, polling and application
+button handling, and the pinned IRremote installation. No existing UNO pin
+was repurposed. Optical line sensors (including N22), onboard key handling,
+UART/rocker commands, LED and servo support remain. The bundled ArduinoJson
+header and `ApplicationFunctionSet_SerialPortDataAnalysis()` through the end
+of its source file were compared byte-for-byte to the test-only baseline;
+no JSON, pool, frame format, Wire or unrelated optimization is included.
+
+Actual UNO compile with the same pinned toolchain and flags, in a library
+folder containing only FastLED 3.6.0 and Servo 1.2.2 (no IRremote):
+
+| Measure | IR on (baseline) | IR off | Difference |
+|---|---:|---:|---:|
+| Program storage | 31,236 | 26,214 | -5,022 bytes |
+| Static SRAM | 1,305 | 1,051 | -254 bytes |
+| Flash free | 1,020 | 6,042 | +5,022 bytes |
+| SRAM remaining for stack + heap | 743 | 997 | +254 bytes |
+
+**Verified locally after removal:** real UNO build without IRremote; all seven
+original simavr smoke checks (the production ELF); eight original CLI protocol
+tests; six browser state checks. No physical hardware was flashed. The extended
+IR-off negative, deep-JSON, allocator and repeated stress processes were stopped
+before completion, so there is no verified after-removal runtime heap/stack
+comparison or full failure-regression pass yet. The code and CI entrypoints
+remain available for coordinated follow-up. The baseline seed measurements
+above are from completed runs; the final added per-command free-list sampling
+stress rerun and second independent full run were also stopped, so do not claim
+all final baseline CI steps completed locally. ASan/UBSan and cJSON hook checks
+passed locally with LSan disabled due to the restricted runner; CI enables LSan.
+Do not treat the additional 254 static SRAM bytes as proof of leak freedom or
+of resolving the nested JSON risk. JSON changes are deferred.
+
 ### Known failures (do not interpret XFAIL as support for these inputs)
 
 1. Direct UNO UART accepts partial N120 fields, numeric-string N and inner
