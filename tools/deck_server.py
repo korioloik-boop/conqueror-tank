@@ -91,7 +91,7 @@ async def index(request):
 async def stream(request):
     if not _authed(request):
         return _deny()
-    timeout = aiohttp.ClientTimeout(total=None, sock_read=None, sock_connect=10)
+    timeout = aiohttp.ClientTimeout(total=None, sock_read=8, sock_connect=5)
     async with aiohttp.ClientSession(timeout=timeout) as s:
         async with s.get(f"{UPSTREAM}/stream") as r:
             resp = web.StreamResponse(status=r.status, headers={
@@ -102,31 +102,39 @@ async def stream(request):
             await resp.prepare(request)
             try:
                 async for chunk in r.content.iter_any():
-                    await resp.write(chunk)
-            except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
-                pass
+                    await asyncio.wait_for(resp.write(chunk), 2)
+            except (ConnectionError, asyncio.TimeoutError):
+                resp.force_close()
             return resp
 
 
 async def ws(request):
     if not _authed(request):
         return _deny()
-    client = web.WebSocketResponse()
+    client = web.WebSocketResponse(heartbeat=10, max_msg_size=1024)
     await client.prepare(request)
     session = aiohttp.ClientSession()
     try:
-        async with session.ws_connect(f"{UPSTREAM}/ws") as up:
+        async with session.ws_connect(f"{UPSTREAM}/ws", heartbeat=10, max_msg_size=1024) as up:
             async def c2u():
                 async for m in client:
                     if m.type == aiohttp.WSMsgType.TEXT:
-                        await up.send_str(m.data)
+                        await asyncio.wait_for(up.send_str(m.data), 0.5)
 
             async def u2c():
                 async for m in up:
                     if m.type == aiohttp.WSMsgType.TEXT:
-                        await client.send_str(m.data)
+                        await asyncio.wait_for(client.send_str(m.data), 0.5)
 
-            await asyncio.gather(c2u(), u2c(), return_exceptions=True)
+            tasks = {asyncio.create_task(c2u()), asyncio.create_task(u2c())}
+            try:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in tasks:
+                    t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                await up.close()
+                await client.close()
     except Exception as e:
         print("deck ws:", e)
     finally:

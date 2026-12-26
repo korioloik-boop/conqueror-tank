@@ -24,6 +24,9 @@ section {
   border-radius: 6px; padding: 12px;
 }
 h2 { font-size: 11px; letter-spacing: .12em; color: var(--dim); margin-bottom: 8px; text-transform: uppercase; }
+#videoStatus { position:absolute; bottom:10px; left:10px; padding:6px; background:#10151dce; color:var(--dim); border-radius:4px; z-index:2; }
+#videoStatus.bad { color:var(--hot); }
+#feed.stale { opacity:.45; }
 #feedwrap { padding: 0; overflow: hidden; position: relative; grid-row: span 3; min-height: 260px; }
 #feed { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 #lamp {
@@ -96,7 +99,7 @@ footer { color: var(--dim); font-size: 11px; margin-top: 10px; text-align: cente
 <body>
 <main>
   <section id="feedwrap">
-    <img id="feed" alt="camera feed">
+    <img id="feed" class="stale" alt="camera feed"><span id="videoStatus" class="bad">VIDEO WAITING</span>
     <span id="lamp" class="bad">LINK DOWN</span>
     <span id="padlamp">PAD --</span>
     <button id="vidreload" title="reconnect video (if the feed freezes)">&#8635;</button>
@@ -156,7 +159,7 @@ footer { color: var(--dim); font-size: 11px; margin-top: 10px; text-align: cente
 "use strict";
 const q = new URLSearchParams(location.search);
 const K = q.get("k") || "";
-const kq = K ? "?k=" + K : "";
+const kq = K ? "?k=" + encodeURIComponent(K) : "";
 let streamUrl, wsUrl, captureUrl, snapUrl, snapsUrl;
 if (q.get("proxy") !== null) {
   // Same-origin relative paths, served by a multiplexing proxy that fans one
@@ -185,28 +188,102 @@ if (q.get("proxy") !== null) {
 }
 
 const feed = document.getElementById("feed");
-// Reconnect the MJPEG stream with a cache-busting param (fresh connection). Used
-// on load, on error-retry, and by the manual reload button when the feed freezes
-// without erroring (an MJPEG stall does not fire onerror, so auto-retry can't see
-// it; the button lets you un-stick it without reloading the whole page).
-function loadStream() {
-  feed.src = streamUrl + (streamUrl.includes("?") ? "&" : "?") + "r=" + performance.now();
+const videoStatus = document.getElementById("videoStatus");
+const proxyMode = q.get("proxy") !== null;
+const MAX_FRAME = 2 * 1024 * 1024, MAX_HEAD = 4096;
+let videoAbort = null, videoEpoch = 0, lastDecoded = 0, openedAt = 0;
+let videoFresh = false, imageBusy = false, imageUrl = null;
+const textDecoder = new TextDecoder();
+function videoState(ok, label) {
+  videoFresh = ok;
+  videoStatus.textContent = label;
+  videoStatus.className = ok ? "ok" : "bad";
+  feed.classList.toggle("stale", !ok);
 }
-feed.src = streamUrl;
-feed.onerror = () => setTimeout(loadStream, 2000);
+function displayFrame(bytes, epoch) {
+  if (epoch !== videoEpoch || imageBusy) return;
+  if (bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) return;
+  imageBusy = true;
+  const url = URL.createObjectURL(new Blob([bytes], {type:"image/jpeg"}));
+  if (imageUrl) URL.revokeObjectURL(imageUrl);
+  imageUrl = url;
+  feed.onload = () => {
+    if (epoch !== videoEpoch) return;
+    imageBusy = false;
+    lastDecoded = performance.now();
+    videoState(true, "VIDEO LIVE");
+  };
+  feed.onerror = () => { if (epoch === videoEpoch) imageBusy = false; };
+  feed.src = url;
+}
+function headerEnd(buf) {
+  for (let i=0; i+3<buf.length; i++) {
+    if (buf[i]===13 && buf[i+1]===10 && buf[i+2]===13 && buf[i+3]===10) return i;
+  }
+  return -1;
+}
+async function loadStream() {
+  const epoch = ++videoEpoch;
+  if (videoAbort) videoAbort.abort();
+  const controller = new AbortController();
+  videoAbort = controller; openedAt = performance.now(); lastDecoded = 0;
+  imageBusy = false;
+  videoState(false, "VIDEO CONNECTING");
+  let reader;
+  try {
+    const response = await fetch(streamUrl, {cache:"no-store", signal:controller.signal});
+    if (!response.ok || !response.body) throw new Error("video unavailable");
+    reader = response.body.getReader();
+    let pending = new Uint8Array(0), need = -1;
+    while (epoch === videoEpoch) {
+      const {value, done} = await reader.read();
+      if (done) throw new Error("video ended");
+      const next = new Uint8Array(pending.length+value.length);
+      next.set(pending); next.set(value, pending.length); pending = next;
+      if (pending.length > MAX_FRAME + MAX_HEAD + 65536) throw new Error("video buffer limit");
+      while (true) {
+        if (need < 0) {
+          const i = headerEnd(pending);
+          if (i < 0) {
+            if (pending.length > MAX_HEAD) throw new Error("video header limit");
+            break;
+          }
+          if (i > MAX_HEAD) throw new Error("video header limit");
+          const m = /(?:^|\r\n)Content-Length:\s*(\d+)/i.exec(textDecoder.decode(pending.slice(0,i)));
+          need = m ? Number(m[1]) : -1;
+          if (!Number.isInteger(need) || need < 4 || need > MAX_FRAME) throw new Error("invalid frame length");
+          pending = pending.slice(i+4);
+        }
+        if (pending.length < need) break;
+        displayFrame(pending.slice(0,need), epoch);
+        pending = pending.slice(need); need = -1;
+      }
+    }
+  } catch (e) {
+    if (epoch === videoEpoch) {
+      videoState(false, "VIDEO DISCONNECTED");
+      halt(false);
+      setTimeout(() => { if (epoch === videoEpoch) loadStream(); }, 1200);
+    }
+  } finally { if (reader) { try { await reader.cancel(); } catch (_) {} } }
+}
 const vidReload = document.getElementById("vidreload");
-if (vidReload) vidReload.onclick = loadStream;
+if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
-let ws = null, wsUp = false;
+let ws = null, wsUp = false, pilotIntent = false, padNeedsNeutral = true;
 const lamp = document.getElementById("lamp");
+function linkState(ok, text) {
+  wsUp = ok; lamp.textContent = text; lamp.className = ok ? "ok" : "bad";
+}
 function connect() {
-  // A malformed cam/host would make `new WebSocket` throw; catch it so a bad URL
-  // never aborts the rest of the page (snapshots, gamepad, controls).
   try { ws = new WebSocket(wsUrl); }
-  catch (e) { lamp.textContent = "BAD WS URL"; lamp.className = "bad"; return; }
-  ws.onopen = () => { wsUp = true; lamp.textContent = "LINK UP"; lamp.className = "ok"; };
-  ws.onclose = () => { wsUp = false; lamp.textContent = "LINK DOWN"; lamp.className = "bad"; setTimeout(connect, 1500); };
+  catch (_) { linkState(false,"BAD WS URL"); return; }
+  ws.onopen = () => linkState(!proxyMode, proxyMode ? "CONNECTING" : "LINK UP");
+  ws.onclose = () => { linkState(false,"LINK DOWN"); resetIntent(); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
+    if (e.data === "{link_up}") { linkState(true,"LINK UP"); return; }
+    if (e.data === "{link_down}") { linkState(false,"LINK DOWN"); resetIntent(); return; }
+    if (e.data === "{pilot_busy}") { resetIntent(); toast("Pilot busy or command rejected"); return; }
     const m = /\{d_(\d+)\}/.exec(e.data);
     if (m) {
       const cm = Number(m[1]);
@@ -218,44 +295,76 @@ function connect() {
 }
 connect();
 
-function send(o) { if (wsUp) ws.send(JSON.stringify(o)); }
-
-// ---- Drive: arrow keys + on-screen pad (N102 rocker) ----
+function send(o) {
+  if (!wsUp || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 1024) return false;
+  try { ws.send(JSON.stringify(o)); return true; } catch (_) { return false; }
+}
+function canPilot() { return wsUp && videoFresh && !document.hidden && document.hasFocus(); }
+function beginPilot(o) {
+  if (!canPilot()) return false;
+  pilotIntent = send(o);
+  return pilotIntent;
+}
+function resetIntent() {
+  pilotIntent = false;
+  padNeedsNeutral = true;
+  held.clear(); camHeld.clear();
+  GP.dir = 9; tankState = null;
+  document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
+  clearModes();
+}
+function halt(explicit=false) {
+  if (pilotIntent || explicit) send({H:"t",N:100});
+  resetIntent();
+}
 function drive(d) {
-  send({ H: "t", N: 102, D1: d });
-  // Only light a direction when connected; when down, clear the pad so the
-  // highlight never implies a command that send() silently dropped.
+  if (d === 9) { halt(); return; }
+  const ok = beginPilot({ H: "t", N: 102, D1: d });
   document.querySelectorAll("#pad button").forEach(b =>
-    b.classList.toggle("active", wsUp && Number(b.dataset.d) === d && d !== 9));
+    b.classList.toggle("active", ok && Number(b.dataset.d) === d));
 }
 function clearModes() {
   document.querySelectorAll(".modes button").forEach(x => x.classList.remove("on"));
 }
 
-setInterval(() => { if (wsUp) ws.send("{Heartbeat}"); }, 1000);
-setInterval(() => send({ H: "d", N: 21, D1: 2 }), 700);
+// Connectivity probes are not permission to move. Only an active, visible pilot
+// explicitly renews the short lease; an expired lease cannot restart by heartbeat.
+setInterval(() => { if (wsUp && ws.readyState === WebSocket.OPEN) ws.send("{Heartbeat}"); }, 1000);
+setInterval(() => {
+  if (pilotIntent && (!canPilot() || !send({H:"t",N:121}))) halt();
+}, 350);
+if (!proxyMode) setInterval(() => send({ H: "d", N: 21, D1: 2 }), 700);
+setInterval(() => {
+  if (performance.now() - (lastDecoded || openedAt) > 4000) {
+    videoState(false, "VIDEO STALE - STOPPED");
+    halt(); loadStream();
+  }
+}, 500);
 
 // Pad: press to move, release to stop. Only stop if THIS button is still the
 // active direction; pointercancel covers a touch aborted mid-drive.
 for (const b of document.querySelectorAll("#pad button")) {
   const d = Number(b.dataset.d);
-  b.addEventListener("pointerdown", (e) => { e.preventDefault(); drive(d); });
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); if(d===9) halt(true); else drive(d); });
   if (d !== 9) {
     const release = () => { if (b.classList.contains("active")) drive(9); };
     b.addEventListener("pointerup", release);
     b.addEventListener("pointerleave", release);
     b.addEventListener("pointercancel", release);
+    b.addEventListener("lostpointercapture", release);
   }
 }
-document.getElementById("stopbtn").onclick = () => { drive(9); send({ H: "t", N: 100 }); clearModes(); };
+document.getElementById("stopbtn").onclick = () => halt(true);
 
 // Stop the tank if the operator leaves the page while a drive is latched.
-addEventListener("visibilitychange", () => { if (document.hidden) drive(9); });
-addEventListener("pagehide", () => drive(9));
+document.addEventListener("visibilitychange", () => { if (document.hidden) halt(); });
+addEventListener("pagehide", () => halt());
+addEventListener("blur", () => halt());
 
 // Modes. STANDBY (m=0) sends stop and leaves nothing highlighted.
 function modeClick(m) {
-  send(m === 0 ? { H: "t", N: 100 } : { H: "t", N: 101, D1: m });
+  if (m === 0) { halt(true); return; }
+  if (!beginPilot({ H: "t", N: 101, D1: m })) return;
   clearModes();
   if (m !== 0) {
     const b = document.querySelector('.modes button[data-m="' + m + '"]');
@@ -310,7 +419,7 @@ function heldDir() {
 const typing = (e) => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
 addEventListener("keydown", (e) => {
   if (typing(e)) return;
-  if (e.key === " ") { e.preventDefault(); drive(9); clearModes(); return; }
+  if (e.key === " ") { e.preventDefault(); halt(true); return; }
   // P = snapshot; 1/2/3/0 = modes, matching the firmware N101/N100 and the IR
   // remote (1 line, 2 obstacle, 3 follow, 0 standby).
   if (e.key === "p" || e.key === "P") { e.preventDefault(); if (!e.repeat) snap(); return; }
@@ -322,7 +431,7 @@ addEventListener("keydown", (e) => {
 });
 addEventListener("keyup", (e) => {
   const dk = drivemap[e.key];
-  if (dk) { e.preventDefault(); held.delete(dk); drive(heldDir()); return; }
+  if (dk && held.has(dk)) { e.preventDefault(); held.delete(dk); drive(heldDir()); return; }
   const ck = e.key.toLowerCase();
   if (camKeys[ck]) { e.preventDefault(); camHeld.delete(ck); }
 });
@@ -350,6 +459,13 @@ function toast(msg) {
 }
 async function snap() {
   try {
+    if (!proxyMode) {
+      const r = await fetch(captureUrl, {cache:"no-store"});
+      if (!r.ok) throw new Error("capture failed");
+      const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+      a.href=url; a.download="conqueror.jpg"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),2000);
+      toast("Snapshot downloaded"); return;
+    }
     const r = await fetch(snapUrl, { cache: "no-store" });
     const j = await r.json();
     toast(j.ok ? "📸 saved · " + j.count + " shots" : "snapshot failed");
@@ -357,7 +473,7 @@ async function snap() {
 }
 document.getElementById("snapbtn").onclick = snap;
 const shotsLink = document.getElementById("shotslink");
-if (shotsLink) shotsLink.href = snapsUrl;
+if (shotsLink) { shotsLink.href = snapsUrl; if (!proxyMode) shotsLink.hidden = true; }
 
 // ---- Gamepad (PS2 DualShock via USB adapter, read in-browser) ----
 // Left stick drives (quantized to the tank's 8-way rocker, sent on change).
@@ -415,8 +531,8 @@ function tankDrive(aSp, aDir, bSp, bDir) {
   const bkt = (d, s) => d === 0 ? "0" : d + ":" + Math.round(s / 15);
   const key = bkt(aDir, aSp) + "|" + bkt(bDir, bSp);
   if (key === tankState) return;
-  tankState = key;
-  send({ H: "t", N: 120, D1: aSp, D2: aDir, D3: bSp, D4: bDir });
+  if (!aDir && !bDir) { if (pilotIntent) halt(); tankState = key; return; }
+  if (beginPilot({ H: "t", N: 120, D1: aSp, D2: aDir, D3: bSp, D4: bDir })) tankState = key;
 }
 
 // Manual-mode camera: D-pad + shoulders nudge pan/tilt while held. Signs match
@@ -435,12 +551,7 @@ const GP_CAM = {
 
 // Full stop for both drive schemes; used on disconnect and on a mode switch so
 // nothing latches across the change.
-function gpStop() {
-  GP.dir = 9; tankState = null;
-  drive(9);                                              // rocker stop (cockpit)
-  send({ H: "t", N: 120, D1: 0, D2: 0, D3: 0, D4: 0 });  // both tracks stop (manual)
-}
-
+function gpStop() { halt(); }
 function setGpMode(m) {
   gpMode = m === "manual" ? "manual" : "simplified";
   try { localStorage.setItem("gpmode", gpMode); } catch (_) {}
@@ -465,7 +576,7 @@ function stickDir(x, y) {
 }
 
 addEventListener("gamepadconnected", (e) => {
-  GP.idx = e.gamepad.index;
+  GP.idx = e.gamepad.index; padNeedsNeutral = true;
   if (gpLamp) { gpLamp.textContent = "PAD UP"; gpLamp.className = "ok"; }
   requestAnimationFrame(gpPoll);
 });
@@ -479,6 +590,12 @@ addEventListener("gamepaddisconnected", (e) => {
 function gpPoll() {
   const gp = GP.idx === null ? null : navigator.getGamepads()[GP.idx];
   if (gp) {
+    if (!canPilot()) padNeedsNeutral = true;
+    if (padNeedsNeutral) {
+      if (canPilot() && gp.axes.every(a => Math.abs(a) < GP_DZ)) padNeedsNeutral = false;
+      requestAnimationFrame(gpPoll);
+      return;
+    }
     const now = performance.now();
     if (gpMode === "manual") {
       // Dual-stick tank drive in one atomic N120: left stick -> LEFT track
@@ -523,6 +640,7 @@ function gpPoll() {
     requestAnimationFrame(gpPoll);
   }
 }
+loadStream();
 </script>
 </body>
 </html>
