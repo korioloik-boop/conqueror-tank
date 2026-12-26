@@ -105,6 +105,9 @@ runs are subject to the account's normal runner limits.
 
 ### Tests and what they actually cover
 
+See [TESTING.md](TESTING.md) for the extended failure-injection suite, actual
+AVR heap/stack sampling, known XFAIL cases and reproducible memory baseline.
+
 - `tests/test_tankctl.py`: original command formatter/reply/URL unit tests.
 - `tests/test_robustness.py`: eight Python tests, including malformed and split
   MJPEG parts; one actual aiohttp upstream for multiple subscribers; bounded

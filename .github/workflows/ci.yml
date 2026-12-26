@@ -20,6 +20,8 @@ jobs:
           node-version: '24'
       - run: python -m pip install -r requirements-dev.txt
       - run: tools/test_host.sh
+      - run: sudo apt-get update && sudo apt-get install -y libcjson-dev
+      - run: tools/test_esp_serial_mux.sh
   uno:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -32,6 +34,7 @@ jobs:
       - run: tools/build_firmware.sh uno
       - run: sudo apt-get update && sudo apt-get install -y build-essential simavr libsimavr-dev libsimavrparts1
       - run: tools/test_uno_simavr.sh
+      - run: tools/test_uno_regression.sh
   esp32:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

@@ -180,6 +180,48 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda:self.wh.task is None)
         self.assertIsNone(self.wh.up)
 
+    async def test_upstream_drop_reconnect_does_not_replay(self):
+        sessions=[]
+
+        async def cut_after_move(req):
+            ws=web.WebSocketResponse()
+            await ws.prepare(req)
+            seen=[]; sessions.append(seen)
+            async for msg in ws:
+                seen.append(msg.data)
+                if len(sessions)==1 and '"N":102' in msg.data:
+                    await ws.close()
+                    break
+            return ws
+
+        runner,port=await serve([web.get("/ws",cut_after_move)])
+        self.runs.append(runner);p.WS_PORT=port
+        pilot=await self.peer()
+        await pilot.send_str('{"N":102,"D1":1}')
+        async with asyncio.timeout(4):
+            while (await pilot.receive()).data!="{link_down}":pass
+            while (await pilot.receive()).data!="{link_up}":pass
+        self.assertIsNone(self.wh.pilot)
+        self.assertGreaterEqual(len(sessions),2)
+        self.assertFalse(any('"N":102' in msg for msg in sessions[1]))
+        await pilot.send_str('{"N":121}')
+        self.assertEqual((await pilot.receive()).data,"{pilot_busy}")
+        await pilot.send_str('{"N":102,"D1":2}')
+        await until(lambda:any('"N":102' in msg and '"D1":2' in msg for msg in sessions[1]))
+        await pilot.close()
+        await until(lambda:self.wh.task is None)
+        self.assertIsNone(self.wh.up)
+
+    async def test_ten_viewer_sessions_release_upstream(self):
+        for _ in range(10):
+            viewer=await self.peer(deck=True)
+            await viewer.close()
+            await until(lambda:self.wh.task is None)
+            self.assertFalse(self.wh.clients)
+            self.assertIsNone(self.wh.up)
+            self.assertIsNone(self.wh.pilot)
+        self.assertNotIn(p.STOP,self.commands)
+
     async def test_pilot_keepalive_only_owner(self):
         a,b=await self.peer(),await self.peer()
         await a.send_str('{"N":102,"D1":1}')
