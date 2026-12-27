@@ -79,6 +79,9 @@ int main(int argc,char **argv) {
     send("{\"H\":\"raw\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
     check(1,"unflagged equal-track request retains ordinary drive");
     reply_once("{raw_ok}");
+    send("{\"H\":\"gyrooff\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1,\"G\":0}");
+    check(1,"explicit heading-off request retains ordinary drive");
+    reply_once("{gyrooff_ok}");
     send("{\"N\":100}");
     check(0,"STOP after heading-request command");
     send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");

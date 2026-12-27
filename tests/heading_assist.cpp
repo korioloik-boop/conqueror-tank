@@ -1,6 +1,5 @@
 #include "../ConquerorCar_Driver_20220311/HeadingAssist.h"
 #include "../ConquerorCar_Driver_20220311/ManualDriveRamp.h"
-#include "../ConquerorCar_Driver_20220311/ArduinoJson-v6.11.1.h"
 #include <cassert>
 #include <cstdio>
 
@@ -10,7 +9,20 @@ static void target(HeadingAssist &h, uint32_t now, int16_t expectedA, int16_t ex
     assert(a==expectedA && b==expectedB);
 }
 
+struct FlagValue {
+    bool integer;
+    int value;
+    template<class T> bool is() const { return integer; }
+    template<class T> T as() const { assert(integer); return T(value); }
+};
+
 static void explicit_intent() {
+    // Execute the same typed field contract as the production adapter.
+    assert(HeadingAssist::optInFlag(FlagValue{true,1}));
+    assert(!HeadingAssist::optInFlag(FlagValue{true,0}));
+    assert(!HeadingAssist::optInFlag(FlagValue{true,2}));
+    assert(!HeadingAssist::optInFlag(FlagValue{false,0})); // absent
+    assert(!HeadingAssist::optInFlag(FlagValue{false,1})); // not an integer
     HeadingAssist h;
     int16_t a=0,b=0;
     h.request(100,100,false); // even identical raw track targets do NOT opt in
@@ -27,15 +39,11 @@ static void explicit_intent() {
     h.clear();
     assert(!h.requested() && !h.targets(10,a,b));
 
-    // The deployed parser's integer G flag is explicitly typed, optional.
-    // These are normal old-format and new-format commands.
-    StaticJsonDocument<512> doc;
-    assert(!deserializeJson(doc,"{\"H\":\"t\",\"N\":120,\"D1\":100,\"D2\":1,\"D3\":100,\"D4\":1}"));
-    assert(!(doc["G"].is<int>() && doc["G"].as<int>()==1));
-    assert(!deserializeJson(doc,"{\"H\":\"t\",\"N\":120,\"D1\":100,\"D2\":1,\"D3\":100,\"D4\":1,\"G\":1}"));
-    assert(doc["G"].is<int>() && doc["G"].as<int>()==1);
-    assert(!deserializeJson(doc,"{\"H\":\"t\",\"N\":120,\"D1\":100,\"D2\":1,\"D3\":100,\"D4\":1,\"G\":0}"));
-    assert(!(doc["G"].is<int>() && doc["G"].as<int>()==1));
+    // Actual G parsing and tagged responses are covered on the production
+    // AVR ELF in simavr_uno.c and request construction in deck_state.js.
+    // Keep this host policy test independent of the legacy ArduinoJson
+    // header (whose old type traits conflict with native Windows clang).
+
 }
 
 static void continuous_manual_heading() {

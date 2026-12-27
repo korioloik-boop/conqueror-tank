@@ -130,9 +130,15 @@ legacy accumulator. The real deck JavaScript verifies the default-off,
 explicit forward/reverse flag, independent tracks, toggle STOP and
 neutral rearming. The dispatcher regression verifies the flag remains in
 an ordinary latest target and is cancelled exactly as before. The
-existing UNO simulator regression also checks ordinary flagged and
-unflagged packets fit the actual AVR parser and STOP remains immediate;
-the MPU register stub does not establish physical gyro behavior.
+existing UNO simulator regression also checks ordinary flagged,
+unflagged and explicit-off packets fit the actual AVR parser and STOP
+remains immediate; the MPU register stub does not establish physical gyro
+behavior. Native host tests exercise the production typed flag validator
+through its small value interface rather than including the old vendored
+ArduinoJson directly (its duplicate long-long type traits do not compile
+with Windows clang/MSVC). The real parser is still built for AVR and
+exercised by the tagged-command simulator checks; the JSON dependency is
+not modified to make a host test pass.
 
 Build/run using the pinned entry points:
 

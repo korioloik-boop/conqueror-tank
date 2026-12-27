@@ -1702,7 +1702,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         }
         // Optional per-command gyro assistance. Missing, zero or any value
         // other than integer 1 is off. Equal tracks alone are never opt-in.
-        const bool gyroRequested = doc["G"].is<int>() && doc["G"].as<int>() == 1;
+        const bool gyroRequested = HeadingAssist::optInFlag(doc["G"]);
         setMotor(
             /*direction_A*/ (tank_a_dir == 2) ? direction_back : direction_just, /*speed_A*/ tank_a_speed,
             /*direction_B*/ (tank_b_dir == 2) ? direction_back : direction_just, /*speed_B*/ tank_b_speed,
