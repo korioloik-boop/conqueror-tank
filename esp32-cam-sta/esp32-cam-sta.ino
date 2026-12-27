@@ -3,16 +3,19 @@
 #include "config.h"
 #include "net.h"
 #include "camera.h"
+#include "video_diag.h"
 #include "httpd_servers.h"
 #include "serial_mux.h"
 
 void setup() {
   Serial.begin(115200);
   pinMode(STATUS_LED_PIN, OUTPUT);
-  // net_init() must run first: it brings up the LWIP TCP/IP stack and the AP
+  // net_init() must precede serial_mux_init(): it brings up the LWIP TCP/IP stack and the AP
   // netif (192.168.4.1). serial_mux_init() opens the port-100 TCP server, which
   // calls into that stack, so it has to come after the network is up or it
   // locks a not-yet-created tcpip mutex and panics.
+  // Subscribe before net_init so the first STA association is observed.
+  video_diag::init();
   if (!net_init()) {
     // Fail closed; do not start listeners without a valid private hotspot.
     for (;;) delay(1000);
@@ -35,5 +38,6 @@ void loop() {
   net_pump();
   servers_watchdog();   // reboot if the network stack wedges while connected
   esp_task_wdt_reset(); // feed the loop watchdog
+  video_diag::periodic();
   delay(2);
 }

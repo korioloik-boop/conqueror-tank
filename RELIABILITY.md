@@ -157,3 +157,5 @@ if a freeze recurs; a still image can be legitimate, so use frame freshness
 rather than comparing picture bytes. The local tests do not establish why a
 particular stock camera froze. Do not rely on the robot's unverified obstacle
 avoidance or use it near people, pets or obstructions.
+
+Video performance: see [stage-by-stage FPS and memory diagnostics](VIDEO_DIAGNOSTICS.md).

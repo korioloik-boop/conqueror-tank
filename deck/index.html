@@ -25,6 +25,7 @@ section {
 }
 h2 { font-size: 11px; letter-spacing: .12em; color: var(--dim); margin-bottom: 8px; text-transform: uppercase; }
 #videoStatus { position:absolute; bottom:10px; left:10px; padding:6px; background:#10151dce; color:var(--dim); border-radius:4px; z-index:2; }
+#videoDiag { position:absolute; bottom:44px; left:10px; padding:3px 6px; background:#10151dce; color:var(--ink); font-size:11px; white-space:pre-line; text-align:left; }
 #videoStatus.bad { color:var(--hot); }
 #feed.stale { opacity:.45; }
 #feedwrap { padding: 0; overflow: hidden; position: relative; grid-row: span 3; min-height: 260px; }
@@ -100,6 +101,7 @@ footer { color: var(--dim); font-size: 11px; margin-top: 10px; text-align: cente
 <main>
   <section id="feedwrap">
     <img id="feed" class="stale" alt="camera feed"><span id="videoStatus" class="bad">VIDEO WAITING</span>
+    <button type="button" id="videoDiag" aria-expanded="false" hidden></button>
     <span id="lamp" class="bad">LINK DOWN</span>
     <span id="padlamp">PAD --</span>
     <button id="vidreload" title="reconnect video (if the feed freezes)">&#8635;</button>
@@ -194,6 +196,38 @@ const MAX_FRAME = 2 * 1024 * 1024, MAX_HEAD = 4096;
 let videoAbort = null, videoEpoch = 0, lastDecoded = 0, openedAt = 0;
 let videoFresh = false, imageBusy = false, imageUrl = null;
 const textDecoder = new TextDecoder();
+// Per-viewer counters. No extra HTTP polls, copies or logging. Enable with ?diag=1.
+const vd = q.get("diag") === "1" ? {rx:0, decoded:0, presented:0, busy:0, invalid:0, errors:0,
+  pending:false, epoch:0, rxAt:0, ages:[0,0,0,0,0,0]} : null;
+function observePresentation(epoch, rxAt) {
+  if (!vd || document.hidden) return;
+  // At most one observation per rendering opportunity; use newest decoded frame.
+  vd.epoch = epoch; vd.rxAt = rxAt;
+  if (vd.pending) return;
+  vd.pending = true;
+  requestAnimationFrame(() => {
+    vd.pending = false;
+    if (vd.epoch !== videoEpoch || document.hidden) return;
+    vd.presented++;
+    const ms = performance.now() - vd.rxAt;
+    vd.ages[ms<=16?0:ms<=33?1:ms<=67?2:ms<=125?3:ms<=250?4:5]++;
+  });
+}
+if (vd) {
+  const panel = document.getElementById("videoDiag");
+  panel.hidden = false;
+  let t = performance.now(), rx = 0, presented = 0, detail = "", rate = "Measuring video…", expanded = false;
+  function show() { panel.textContent = expanded ? rate + "\n" + detail : rate; }
+  panel.onclick = () => { expanded = !expanded; panel.setAttribute("aria-expanded", expanded); show(); };
+  show();
+  setInterval(() => {
+    const now = performance.now(), dt = (now - t)/1000;
+    if (dt <= 0) return;
+    rate = `RX ${((vd.rx-rx)/dt).toFixed(1)} fps · display* ${((vd.presented-presented)/dt).toFixed(1)} fps · busy drops ${vd.busy}`;
+    detail = `Received ${vd.rx}, decoded ${vd.decoded}, presentation opportunities ${vd.presented}\nInvalid ${vd.invalid}, decode errors ${vd.errors}\nRX→render age (≤16/33/67/125/250/>250 ms): ${vd.ages.join("/")}`;
+    show(); t=now; rx=vd.rx; presented=vd.presented;
+  }, 2000);
+}
 function videoState(ok, label) {
   videoFresh = ok;
   videoStatus.textContent = label;
@@ -201,8 +235,11 @@ function videoState(ok, label) {
   feed.classList.toggle("stale", !ok);
 }
 function displayFrame(bytes, epoch) {
-  if (epoch !== videoEpoch || imageBusy) return;
-  if (bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) return;
+  if (epoch !== videoEpoch) return;
+  if (vd) vd.rx++;
+  if (imageBusy) { if (vd) vd.busy++; return; }
+  if (bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) { if (vd) vd.invalid++; return; }
+  const rxAt = vd ? performance.now() : 0;
   imageBusy = true;
   const url = URL.createObjectURL(new Blob([bytes], {type:"image/jpeg"}));
   if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -211,9 +248,10 @@ function displayFrame(bytes, epoch) {
     if (epoch !== videoEpoch) return;
     imageBusy = false;
     lastDecoded = performance.now();
+    if (vd) { vd.decoded++; observePresentation(epoch, rxAt); }
     videoState(true, "VIDEO LIVE");
   };
-  feed.onerror = () => { if (epoch === videoEpoch) imageBusy = false; };
+  feed.onerror = () => { if (epoch === videoEpoch) { imageBusy = false; if (vd) vd.errors++; } };
   feed.src = url;
 }
 function headerEnd(buf) {
