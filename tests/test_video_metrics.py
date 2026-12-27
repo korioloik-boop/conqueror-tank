@@ -6,7 +6,7 @@ import subprocess
 
 def test_video_metrics(tmp_path):
     exe = tmp_path / ("metrics.exe" if os.name == "nt" else "metrics")
-    subprocess.run([os.environ.get("CXX") or "c++", "-std=c++11", "-Wall",
+    subprocess.run([os.environ.get("CXX") or "c++", "-std=c++17", "-Wall",
                     "-Wextra", "-Werror", str(Path(__file__).with_name("video_metrics.cpp")),
                     "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
@@ -21,7 +21,7 @@ def test_real_diagnostic_json(tmp_path):
                  "esp_system.h", "esp_timer.h"):
         (tmp_path / name).write_text('#include "mock_sdk.h"\n', encoding="ascii")
     exe = tmp_path / ("export.exe" if os.name == "nt" else "export")
-    subprocess.run([os.environ.get("CXX") or "c++", "-std=c++11", "-Wall", "-Wextra",
+    subprocess.run([os.environ.get("CXX") or "c++", "-std=c++17", "-Wall", "-Wextra",
                     "-Werror", "-DVIDEO_DIAG_PROFILE=1", "-DVIDEO_DIAG_SERIAL_INTERVAL_MS=5000",
                     "-I", str(tmp_path), "-I", str(stubs), "-I", str(firmware),
                     str(stubs / "harness.cpp"), str(firmware / "video_diag.cpp"), "-o", str(exe)], check=True)
