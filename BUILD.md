@@ -48,6 +48,13 @@ shared Arduino sketchbook are left alone and are not linked by this firmware. To
 this from existing sketches, use Arduino CLI's `ARDUINO_DIRECTORIES_DATA` and
 `ARDUINO_DIRECTORIES_USER` directories consistently for setup, build and upload.
 
+## Optional diagnostic S3 build
+
+For the separately rebuilt ESP-IDF/SystemView trace image, see [SYSTEMVIEW.md](SYSTEMVIEW.md).
+Use `make systemview DUMMY=1` (or `py -3 tools/firmware.py systemview --dummy`)
+only after activating its pinned SDK. This is not a normal upload target and
+does not alter the regular Arduino installation or CI.
+
 ## Build a local ESP image
 
 A dummy ESP build uses an isolated copy with disposable random test settings and **cannot be uploaded**

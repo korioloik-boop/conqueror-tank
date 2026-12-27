@@ -7,6 +7,6 @@ PYTHON ?= python3
 endif
 export TARGET PORT OUT DUMMY
 .DEFAULT_GOAL := help
-.PHONY: help setup build ports upload test clean
-help setup build ports upload test clean:
+.PHONY: help setup build ports upload test clean systemview
+help setup build ports upload test clean systemview:
 	$(PYTHON) tools/firmware.py $@

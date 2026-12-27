@@ -24,6 +24,7 @@ HELP = """Examples (from repository root, prefix Windows commands with py -3):
   python3 tools/firmware.py ports
   python3 tools/firmware.py upload s3 --port COM5
   make build TARGET=s3 DUMMY=1
+  make systemview DUMMY=1                    # optional pinned ESP-IDF SDK; see SYSTEMVIEW.md
 All platforms use tools/firmware.json. See BUILD.md for setup and commissioning."""
 
 
@@ -222,14 +223,14 @@ def host_tests():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", nargs="?", default="help", choices=[
-        "help", "tool-version", "setup", "build", "ports", "upload", "test", "clean", "elf"])
+        "help", "tool-version", "setup", "build", "ports", "upload", "test", "clean", "elf", "systemview"])
     parser.add_argument("target", nargs="?", choices=tuple(TARGETS))
     parser.add_argument("--out", default=os.environ.get("OUT") or str(ROOT / "build"))
     parser.add_argument("--port", default=os.environ.get("PORT"))
     parser.add_argument("--dummy", action="store_true", default=os.environ.get("DUMMY") == "1")
     a = parser.parse_args()
     cmd = a.command
-    name = a.target or os.environ.get("TARGET")
+    name = a.target or os.environ.get("TARGET") or None
     if cmd == "help":
         parser.print_help()
         return
@@ -243,6 +244,17 @@ def main():
         owned = owned_root(a.out, create=False)
         if owned.exists():
             shutil.rmtree(owned)
+        return
+    if cmd == "systemview":
+        if name not in (None, "s3") or a.port:
+            raise Problem("SystemView is an S3-only build with no serial-port access. See SYSTEMVIEW.md.")
+        if not a.dummy and os.environ.get("CI", "").lower() == "true":
+            raise Problem("SystemView builds in CI require --dummy.")
+        from systemview import build, fw as systemview_fw
+        try:
+            build(owned_root(a.out, create=True), a.dummy)
+        except systemview_fw.Problem as exc:
+            raise Problem(str(exc)) from exc
         return
     if cmd == "ports":
         require_cli()
