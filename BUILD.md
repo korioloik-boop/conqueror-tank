@@ -48,10 +48,11 @@ this from existing sketches, use Arduino CLI's `ARDUINO_DIRECTORIES_DATA` and
 
 ## Build a local ESP image
 
-A dummy ESP build uses an isolated copy with placeholder settings and **cannot be uploaded**
+A dummy ESP build uses an isolated copy with disposable random test settings and **cannot be uploaded**
 through this workflow. For a real local build, create the ignored `esp32-cam-sta/secrets.h`
-from the example only if it does not exist. Set your own station network credentials,
-hotspot password (8+ characters) and long random access token. Do not send, commit or
+from the example only if it does not exist. Set a private hotspot password (8–63
+bytes) and a separate random access token (16–63 bytes). Leave both station
+fields empty for AP-only boot; add or change a router later in [Wi-Fi setup](WIFI_SETUP.md). Do not send, commit or
 publish that header, build logs containing private diagnostics, or **any resulting ESP binaries**.
 
 ```powershell
@@ -63,7 +64,7 @@ py -3 tools/firmware.py build s3
 ```
 
 On Linux/macOS use `cp -n esp32-cam-sta/secrets.example.h esp32-cam-sta/secrets.h`,
-edit locally, then `make build TARGET=s3`. Rebuild after changing settings.
+edit locally, then `make build TARGET=s3`. Only the bootstrap defaults or access token require a rebuild.
 `setup` and `build` never overwrite the real header or flash hardware.
 
 ## Explicit upload only

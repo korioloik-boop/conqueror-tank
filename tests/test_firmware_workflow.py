@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -53,9 +54,15 @@ class Workflow(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             fw.upload(self.target, self.board, self.dest, port)
 
-    def test_dummy_build_stages_template_without_overwriting_local_settings(self):
+    def test_dummy_build_exercises_real_auth_without_overwriting_local_settings(self):
         self.build(dummy=True)
-        self.assertEqual(self.observed_creds, "dummy\n")
+        # Do not echo even the temporary credentials in a failing CI assertion.
+        for name in ("AP_PASS", "ACCESS_TOKEN"):
+            self.assertTrue(bool(re.search(rf'^#define {name} "[0-9a-f]{{32}}"$', self.observed_creds, re.M)),
+                            f"{name} must exercise the enabled Wi-Fi/auth path")
+        previous = self.observed_creds
+        self.build(dummy=True)
+        self.assertTrue(previous != self.observed_creds, "each dummy build gets disposable values")
         self.assertEqual((self.sketch / "secrets.h").read_text(), "private\n")
         release, m = fw.latest(self.dest, self.target, self.board)
         self.assertEqual(m["mode"], "compile-only")

@@ -35,7 +35,7 @@ Device counters accumulate since boot, across stream reconnects. `sample_us`, `l
 | `acquired_age`, `sent_age` | From the driver's first-DMA-buffer timestamp to acquisition or successful send completion, using only the ESP clock. Six cumulative bins: ≤16, (16,33], (33,67], (67,125], (125,250], >250 ms; unusable stamps go to `unknown`. Subtract histograms for a window. |
 | `internal`, `psram` | Separate 8-bit-capable regions, each with `free_bytes`, `min_free_bytes` (sum of region low-water marks) and `largest_free_bytes`. A falling largest block with stable free space can indicate fragmentation; a low minimum by itself isn't evidence of a leak. |
 | `http_stack_min_bytes`, `stream_stack_min_bytes` | ESP-IDF stack high-water marks: smallest unused stack in bytes for the current web server task, and the most recently sampled stream task. Stream is sampled on sequences 1, 257, …; zero until first sample. |
-| `sta_rssi_dbm`, `sta_associations`, `sta_reconnects`, `reset_reason` | Router/STA RSSI (null without a connection, not hotspot client RSSI), all STA association events, count after the first association, and the numeric ESP-IDF esp_reset_reason_t code. No signal-history sampling in the frame loop. |
+| `sta_rssi_dbm`, `sta_associations`, `sta_reconnects`, `reset_reason` | Router/STA RSSI (null without a connection, not hotspot client RSSI), all STA association events, count after the first association (including intentional reconnects after changing router settings), and the numeric ESP-IDF esp_reset_reason_t code. No signal-history sampling in the frame loop. |
 
 Viewer counters reset on page reload. RX counts complete multipart payloads delivered to that tab, including busy drops and invalid JPEG markers. Decode errors are failed image loads; decoded is successful image loads. **Display*** counts at most one successfully loaded image per visible requestAnimationFrame opportunity; multiple decodes before one callback coalesce. It is an estimate, not proof of panel scanout. The viewer's age histogram is **receive→render opportunity on the same browser clock**, with the same six bins. Don't subtract browser times from ESP times. Proxy fan-out and buffering are not separately instrumented here.
 
@@ -48,7 +48,7 @@ Both supported builds use fixed-size counters, no frame copies or heap allocatio
 - Host arithmetic benchmark: `c++ -std=c++17 -O2 tests/video_metrics.cpp -o metrics-bench`, then `./metrics-bench --bench`. One Linux x86-64 / GCC 14 run: **7.7 ns/frame** for synthetic bookkeeping; accumulator **248 B**. This does **not** time ESP locks, Wi-Fi, camera, or real FPS.
 - Run the regression suite using `python tools/firmware.py test`. It covers late timestamps, failed sends, JSON and memory partitions, truncated HTTP responses and browser errors/drops/coalescing. A synthetic 10 fps MJPEG stream in headless Chrome yielded 20 parts received, 20 decoded and 20 rendering opportunities (0 busy / 0 decode errors); this tests the viewer, not a camera.
 
-Compile-only footprint (Arduino CLI 1.2.2, esp32:esp32 3.2.1, identical dummy settings vs main 1579f90):
+Initial compile-only footprint (Arduino CLI 1.2.2, esp32:esp32 3.2.1, old dummy settings vs main 1579f90, before Wi-Fi provisioning and watchdog updates):
 
 | Target | Program bytes (base → instrumented) | Static RAM bytes (base → instrumented) |
 |---|---:|---:|
@@ -56,3 +56,11 @@ Compile-only footprint (Arduino CLI 1.2.2, esp32:esp32 3.2.1, identical dummy se
 | ESP32-WROVER | 1,087,450 → 1,091,998 (+4,548) | 53,896 → 54,168 (+272) |
 
 An extra S3 build with both profiling and five-second serial reporting enabled compiled at 1,056,502 program / 53,992 static RAM bytes. Static RAM is not peak heap or CPU time. No physical board measurements were made here.
+
+After incorporating Wi-Fi provisioning and watchdog changes at main e0ef818,
+the new compile-only recipe generates valid test-only settings (exercising the
+real authorization code). S3 measured 1,087,002 → 1,091,650 program bytes
+(+4,648), and 54,760 → 55,024 static RAM bytes (+264). The earlier WROVER
+measurement in the table applies to the earlier base only; consult the
+current build's CI logs for absolute sizes. Measurements are compile-only,
+not on-device latency, throughput or heap evolution.

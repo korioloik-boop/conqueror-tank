@@ -52,6 +52,39 @@ password protected but intentionally retains the original no-token app protocol.
 The host proxy is loopback-only by default; use trusted LAN front door or a
 private authenticated network, not an unauthenticated public port forward.
 
+## ESP32 watchdog diagnostics
+
+`/health?k=TOKEN` keeps the video age/error fields and adds `ws_clients`,
+`ws_rx_age_ms` (time since the last WebSocket handshake/received frame; zero
+when no tracked WebSocket is connected), and `last_watchdog_reset`. A normal
+control disconnect disarms the network watchdog when its last client leaves;
+the existing pilot/UNO leases remain responsible for motor stop. A silent
+spectator alone is not proof of a fault while the server is making progress.
+
+| Last application watchdog reset | Meaning |
+|---|---|
+| `capture_timeout` | Stream was waiting for a fresh camera frame longer than the frame deadline. |
+| `send_timeout` | A fresh frame was acquired but its delivery did not finish in time. |
+| `camera_errors` | Three consecutive null camera buffers (including still requests). |
+| `net_timeout` | A WebSocket was still tracked, but the server saw no network progress for the network deadline. |
+| `none` | No retained application watchdog marker for this boot. |
+
+The marker survives the deliberate software reboot in RTC memory, not loss of
+power. It is not a diagnosis of a task watchdog, brownout or kernel panic.
+Each stream starts a new generation. Capture and delivery have independent
+budgets (currently 8 s per phase); the network timeout is 20 s. A successful
+send starts the next capture budget. Heartbeats never extend a video deadline,
+and stale frame timestamps count as errors but not fresh frames. At exactly
+the deadline a task still has time to publish progress. A watchdog poll samples
+the clock and state under one short lock; no driver, socket or log call runs
+inside it. Unsigned 32-bit age subtraction supports a `millis()` wrap between
+events; the independent loop task watchdog guards prolonged absence of polls.
+
+The portable suite exercises this same state machine with a controlled clock:
+timer wrap, independent phases, duplicate frames, reconnect/new generations,
+and a forced two-thread interleaving between HTTP progress and watchdog sampling.
+It does not emulate camera or Wi-Fi hardware or verify real reboot retention.
+
 ## Hardware profiles
 
 The build target chooses a distinct set of pins in

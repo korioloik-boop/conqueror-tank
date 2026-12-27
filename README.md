@@ -125,12 +125,15 @@ For firmware setup, native Windows/PowerShell and GNU Make commands, local artif
 ```
 cp esp32-cam-sta/secrets.example.h esp32-cam-sta/secrets.h
 # edit secrets.h: your WiFi SSID/password, the tank's hotspot name/password,
-# and an ACCESS_TOKEN (e.g. `openssl rand -hex 16`). secrets.h is gitignored.
+# and a private ACCESS_TOKEN (e.g. `openssl rand -hex 16`). secrets.h is gitignored.
 ```
 
 Open `esp32-cam-sta/` in the Arduino IDE (or arduino-cli), select your board
 (`esp32:esp32:esp32s3` for an S3 module, 8 MB OTA partition scheme), and flash.
-The tank comes up on your WiFi as `conqueror.local`.
+A router is optional: leave both STA fields empty for the first build. Join the
+robot hotspot, then open **http://192.168.4.1/wifi/** to select a router without
+rebuilding. On your router the connected robot advertises `conqueror.local`.
+See [phone setup, status and recovery](WIFI_SETUP.md).
 
 ### 2. UNO firmware
 
