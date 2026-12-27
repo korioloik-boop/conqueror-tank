@@ -5,11 +5,13 @@ const vm = require('vm');
 const assert = require('assert');
 const code = fs.readFileSync('deck/index.html','utf8').split('<script>')[1].split('</script>')[0];
 const elements = new Map(), events = new Map(), intervals = [], sent = [], raf = [];
+let now=1000,pads=[];
 function element(id){
   if (!elements.has(id)) elements.set(id,{
-    style:{},dataset:{},value:'90',textContent:'',className:'',
+    style:{},dataset:{},value:'90',textContent:'',className:'',attrs:{},
+    setAttribute(k,v){this.attrs[k]=String(v);},
     classList:{toggle(){},remove(){},contains(){return false;},add(){}},
-    addEventListener(){},setPointerCapture(){},blur(){},appendChild(){},
+    addEventListener(name,fn){this[name]=fn;},setPointerCapture(){},blur(){},appendChild(){},
   });
   return elements.get(id);
 }
@@ -19,14 +21,17 @@ class WS {
   send(msg){sent.push(msg);}
 }
 const document={
-  hidden:false,hasFocus:()=>true,getElementById:element,querySelectorAll:()=>[],
+  hidden:false,fullscreenElement:null,pointerLockElement:null,hasFocus:()=>true,getElementById:element,querySelectorAll:()=>[],
   querySelector:()=>null,addEventListener:(name,fn)=>events.set(name,fn),
-  createElement:()=>element('temp'),body:{appendChild(){}}
+  createElement:()=>element('temp'),body:{dataset:{},appendChild(){}},
+  documentElement:{requestFullscreen(){document.fullscreenElement=this;events.get('fullscreenchange')?.();}},
+  exitFullscreen(){document.fullscreenElement=null;events.get('fullscreenchange')?.();},
+  exitPointerLock(){document.pointerLockElement=null;events.get('pointerlockchange')?.();}
 };
 const c = vm.createContext({
   console,document,WebSocket:WS,location:{search:'?proxy=1&diag=1',protocol:'http:',host:'localhost'},
-  URLSearchParams,URL,TextDecoder,AbortController,Uint8Array,Blob,performance,
-  navigator:{getGamepads:()=>[]},localStorage:{getItem:()=>null,setItem(){}},
+  URLSearchParams,URL,TextDecoder,AbortController,Uint8Array,Blob,performance:{now:()=>now},
+  navigator:{getGamepads:()=>pads},localStorage:{getItem:()=>null,setItem(){}},
   fetch:()=>new Promise(()=>{}),requestAnimationFrame:fn=>raf.push(fn),
   setTimeout:()=>0,clearTimeout(){},setInterval:(fn,ms)=>{intervals.push({fn,ms});return 1},
   clearInterval(){},addEventListener:(name,fn)=>events.set(name,fn)
@@ -37,7 +42,7 @@ assert.equal(sent.length,0,'opening as spectator does not send STOP');
 vm.runInContext('drive(1)',c);
 assert.equal(sent.length,0,'no drive with stale video');
 vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1)',c);
-assert.equal(JSON.parse(sent.at(-1)).N,102);
+assert.deepEqual(JSON.parse(sent.at(-1)),{H:'t',N:120,D1:128,D2:1,D3:128,D4:1});
 intervals.find(x=>x.ms===350).fn();
 assert.equal(JSON.parse(sent.at(-1)).N,121);
 events.get('blur')();
@@ -88,3 +93,64 @@ assert.deepEqual(track(-1), [255,1]);
 assert.deepEqual(track('NaN'), [0,0]);
 for(let i=36;i<=100;i++) assert(track(i/100)[0] >= track((i-1)/100)[0]);
 console.log('Manual stick mapping: monotonic and continuous at deadzone');
+// Real page functions and event handlers; no external controller or hardware.
+document.hidden=false;run('videoState(true,"LIVE");halt();selectProfile("keyboard",true)');
+const last=()=>JSON.parse(sent.at(-1));
+const key=(name,code,up=false,repeat=false)=>events.get(up?"keyup":"keydown")({key:name,code,repeat,preventDefault(){}});
+const wheel=(dy)=>{let prevented=false;events.get('wheel')({deltaY:dy,preventDefault(){prevented=true;}});return prevented;};
+const tick=ms=>{now+=ms;run('cameraTick()');};
+function poll(ms=150){now+=ms;run('gpPoll()');}
+function expectNoSend(fn){const n=sent.length;fn();assert.equal(sent.length,n);}
+assert.equal(element("speedGauge").attrs["aria-valuenow"],"50");
+assert.equal(wheel(-1),false);assert.equal(run("selectedCap"),50);
+key("w","KeyW");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:128,D4:1});
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:64,D4:1});
+key("+","Equal");assert.equal(run("selectedCap"),60);assert.equal(last().D1,153);
+key("w","KeyW",true);key("a","KeyA",true);assert.equal(last().N,100);
+key("w","KeyW");key("s","KeyS");assert.equal(last().N,100);
+key("w","KeyW",true);key("s","KeyS",true);run('halt()');
+run("centerCamera()");assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
+expectNoSend(()=>{key("ArrowUp","ArrowUp");tick(150);key("ArrowUp","ArrowUp",true);});
+document.documentElement.requestFullscreen();
+element("feed").requestPointerLock=()=>{document.pointerLockElement=element("feed");events.get("pointerlockchange")();};
+element("feed").onclick();
+assert.equal(run("locked()"),true);
+assert.equal(wheel(-1),true);assert.equal(run("selectedCap"),70);
+key("ArrowUp","ArrowUp");tick(150);assert.equal(last().N,5);assert.equal(last().D1,2);assert.equal(last().D2,84);
+key("ArrowUp","ArrowUp",true);
+run('centerCamera()');
+element("feed").mousemove({movementX:3,movementY:0});tick(150);assert.equal(last().D2,84);
+run('centerCamera()');
+element("feed").mousemove({movementX:900,movementY:0});tick(150);assert.equal(last().D2,84);
+tick(200);expectNoSend(()=>tick(150));
+key("w","KeyW");events.get("blur")();
+assert.equal(last().N,100);assert.equal(run("locked()"),false);
+expectNoSend(()=>key("w","KeyW",false,true));
+expectNoSend(()=>{key("ArrowDown","ArrowDown");tick(150);});
+document.exitFullscreen();run('selectProfile("touch")');
+expectNoSend(()=>key("w","KeyW"));
+run('setServo("tilt",1)');assert.equal(last().D2,30);
+run('setServo("tilt",180)');assert.equal(last().D2,110);
+run('selectProfile("keyboard");selectedCap=10;renderSpeed()');key("w","KeyW");key("-","Minus");assert.equal(last().N,100);
+expectNoSend(()=>key("+","Equal"));
+run('selectProfile("gamepad")');
+const gp={index:0,id:"Synthetic DS4",connected:true,mapping:"standard",axes:[0,-1,0,0],buttons:Array.from({length:17},()=>({pressed:false}))};
+pads=[gp];expectNoSend(()=>poll()); // held stick on connect is not armed
+gp.axes=[0,0,0,0];gp.buttons[2].pressed=true;expectNoSend(()=>poll()); // even a held button blocks arm
+gp.buttons[2].pressed=false;poll();gp.axes[1]=-.675;poll();
+assert.equal(last().N,120);assert.equal(last().D1,128);assert.equal(last().D3,128);
+assert.equal(element("speedGauge").attrs["aria-valuenow"],"50");
+expectNoSend(()=>{key("w","KeyW");key("+","Equal");wheel(-1);});
+gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
+run('centerCamera()');poll();gp.axes[2]=.39;poll();tick(150);assert.equal(last().D2,84);
+run('centerCamera()');gp.axes=[0,0,0,0];poll();gp.axes[2]=1;poll();tick(150);assert.equal(last().D2,84);
+run('setGpMode("manual")');gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,1];poll();
+assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:2,D3:255,D4:1});
+events.get("gamepaddisconnected")({gamepad:gp});pads=[];assert.equal(last().N,100);
+assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
+pads=[gp];expectNoSend(()=>poll());gp.mapping="";gp.axes=[0,0,0,0];expectNoSend(()=>poll());
+gp.mapping="standard";poll();poll();gp.axes[1]=-1;poll();assert.equal(last().N,120);
+run('selectProfile("keyboard")');assert.equal(last().N,100);expectNoSend(()=>poll());
+assert.equal(run('ageP95({bins:[0,0,0,0,0,0]},{bins:[0,3,7,0,0,0]})'),"≤67 ms");
+assert.equal(run('deviceDelta({sample_us:2000,captured:4},{sample_us:1000,captured:1},"captured")'),"—");
+console.log("Cockpit profiles, speed cap, pointer capture, uniform camera target steps, DS4 gates and diagnostic resets passed");

@@ -78,11 +78,11 @@ async def index(request):
     # clean URL, so the token is not left in history / logs / referrer and the
     # deck's own requests can auth by cookie instead of query string.
     if k and _valid(k):
-        resp = web.HTTPFound("/?proxy=1")
+        resp = web.HTTPFound("/?proxy=1" + "".join("&"+name+"=1" for name in ("diag", "gpdebug") if request.query.get(name) == "1"))
         _set_cookie(resp)
         raise resp
     if "proxy" not in request.query:
-        raise web.HTTPFound("/?proxy=1")
+        raise web.HTTPFound("/?proxy=1" + "".join("&"+name+"=1" for name in ("diag", "gpdebug") if request.query.get(name) == "1"))
     if not _authed(request):
         return _deny()
     return web.FileResponse(DECK)
@@ -140,6 +140,26 @@ async def ws(request):
     finally:
         await session.close()
     return client
+
+
+async def video_diag(request):
+    if not _authed(request):
+        return _deny()
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
+            async with s.get(f"{UPSTREAM}/video-diag", allow_redirects=False) as r:
+                if r.status != 200 or r.content_type != "application/json":
+                    return web.json_response({"error": "diagnostics unavailable"}, status=502)
+                try:
+                    await r.content.readexactly(8193)
+                except asyncio.IncompleteReadError as e:
+                    body = e.partial
+                else:
+                    return web.json_response({"error": "diagnostics too large"}, status=502)
+        return web.Response(body=body, content_type="application/json",
+                            headers={"Cache-Control": "no-store"})
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return web.json_response({"error": "diagnostics unavailable"}, status=502)
 
 
 async def capture(request):
@@ -226,6 +246,7 @@ def main():
     app.router.add_get("/stream", stream)
     app.router.add_get("/ws", ws)
     app.router.add_get("/capture", capture)
+    app.router.add_get("/video-diag", video_diag)
     app.router.add_get("/control", control)
     app.router.add_get("/snap", snap)
     app.router.add_get("/snaps", snaps)

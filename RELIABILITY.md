@@ -185,3 +185,5 @@ particular stock camera froze. Do not rely on the robot's unverified obstacle
 avoidance or use it near people, pets or obstructions.
 
 Video performance: see [stage-by-stage FPS and memory diagnostics](VIDEO_DIAGNOSTICS.md).
+
+Web cockpit controls: see [COCKPIT.md](COCKPIT.md).

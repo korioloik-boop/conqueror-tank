@@ -404,8 +404,26 @@ async def ws(request):
 
 async def index(request):
     if "proxy" not in request.query:
-        raise web.HTTPFound("/?proxy=1")
+        raise web.HTTPFound("/?proxy=1" + "".join("&"+name+"=1" for name in ("diag", "gpdebug") if request.query.get(name) == "1"))
     return web.FileResponse(DECK)
+
+
+async def video_diag(request):
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
+            async with s.get(f"{_web()}/video-diag", params={"k": TOKEN}, allow_redirects=False) as r:
+                if r.status != 200 or r.content_type != "application/json":
+                    return web.json_response({"error": "diagnostics unavailable"}, status=502)
+                try:
+                    await r.content.readexactly(8193)
+                except asyncio.IncompleteReadError as e:
+                    body = e.partial
+                else:
+                    return web.json_response({"error": "diagnostics too large"}, status=502)
+        return web.Response(body=body, content_type="application/json",
+                            headers={"Cache-Control": "no-store"})
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        return web.json_response({"error": "diagnostics unavailable"}, status=502)
 
 
 async def capture(request):
@@ -495,6 +513,7 @@ def main():
     app.router.add_get("/stream", stream)
     app.router.add_get("/ws", ws)
     app.router.add_get("/capture", capture)
+    app.router.add_get("/video-diag", video_diag)
     app.router.add_get("/control", control)
     app.router.add_get("/snap", snap)
     app.router.add_get("/snaps", snaps)
