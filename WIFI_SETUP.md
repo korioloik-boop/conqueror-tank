@@ -1,0 +1,21 @@
+# Configure the robot's Wi-Fi from a phone
+
+A router is optional. Before the first flash, set a **private** hotspot name/password and a separate random `ACCESS_TOKEN` in your local `secrets.h`. Keep both in your password manager. Leave `STA_SSID` and `STA_PASS` empty to start in hotspot-only mode. See [build instructions](BUILD.md). The example intentionally has no working credentials. Compile-only builds use disposable random credentials to exercise real code paths; the workflow refuses to upload these images.
+
+1. Park the robot and join its hotspot from your phone. Tell the phone to **stay connected without Internet**.
+2. Open **http://192.168.4.1/wifi/** directly (not the router's IP and not the proxy). In the browser's sign-in prompt enter username **admin** and the flashed access token as the password. The hotspot password alone does not grant setup access. Never put the token in the URL.
+3. Tap **Find nearby networks** and pick a 2.4 GHz router, or type the SSID (including a hidden SSID). Enter the router password and save. An empty password explicitly selects an open station network. For WPA2 use 8–63 bytes; SSIDs are 1–32 bytes. Credentials are write-only. The page lists only names the radio saw during an explicit scan.
+4. Watch the station state. **connecting** means the robot is trying; **connected** means it joined the router; **failed** means it did not connect in 20 seconds. The private hotspot remains available. Check the router credentials or retry after fixing the router; the firmware automatically retries 90 seconds after the previous attempt started. A phone may briefly disconnect when the radio moves to the router's channel. **ap-only** means no router is configured or required. On the router, the cockpit is reachable using the normal token via `conqueror.local` (or its DHCP address).
+5. To rename the hotspot or rotate its password, use the separate hotspot form and reconnect your phone with the new details. **Use hotspot only** forgets the configured router without changing the hotspot. A successfully saved change survives ordinary reboot and power loss. If storage reports an error, the change is not applied.
+
+## Recovery
+
+- With setup access, select **Restore flashed Wi-Fi defaults**. This clears only the Wi-Fi setup record. It does not erase the ESP, change the access token, or affect the UNO. If station credentials were flashed as defaults, reset restores them too.
+- Lost the current hotspot settings? Power on normally, let the camera application start, then hold **BOOT** for at least **5 seconds**, release it, and rejoin the original private hotspot from your local build. **Do not hold BOOT while powering on or pressing RST**: that starts the ROM downloader instead. Keep the flashed credentials; this is not a way to retrieve a lost access token.
+- Migrating from an older build? Replace the example hotspot password and use a private 16–63 byte access token before flashing. Invalid bootstrap credentials disable networking rather than opening a public setup AP. If the private bootstrap credentials themselves are lost, rebuild with new private ones and use BOOT recovery to restore them.
+
+## Privacy and verification
+
+Setup uses HTTP Basic on the private Wi-Fi hotspot, **not HTTPS**. Use only a trusted phone connected directly to your robot, not a shared hotspot or proxy. The page and mutations require authentication, and setup is refused on the station IP. Credentials are not sent back in JSON, logged, saved in the web page, or written into URLs. Runtime configuration lives in a versioned ESP32 Preferences/NVS record; NVS is **not encrypted by default**. Treat physical flash dumps and private local firmware images as secrets. Normal deck/video/diagnostic access rules are unchanged.
+
+Run `python tools/firmware.py test` (or `make test`) for host regressions. These run the production Wi-Fi manager with deterministic radio/clock and a file-backed Preferences double across fresh processes; they are not a physical RF or NVS durability test. On a parked board verify: save a router; power cycle; enter an incorrect password and reconnect via the AP; switch to AP-only; rotate the hotspot; hold BOOT while running and rejoin with the flashed defaults. Confirm video and the existing diagnostics still open after reconnecting.

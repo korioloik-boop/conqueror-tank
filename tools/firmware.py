@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import secrets as random_secrets
 import shutil
 import subprocess
 import sys
@@ -140,7 +141,16 @@ def compile_board(name, board, dest, dummy):
             source = sketch
             sketch = tmp / source.name
             shutil.copytree(source, sketch, ignore=shutil.ignore_patterns("secrets.h"))
-            shutil.copyfile(sketch / "secrets.example.h", sketch / "secrets.h")
+            # Exercise the real auth/network path in the linker. The public
+            # template is intentionally blank and lets LTO discard that code.
+            # Values are generated once, never logged, and this mode cannot upload.
+            dummy_header = (
+                '#pragma once\n#define STA_SSID ""\n#define STA_PASS ""\n'
+                '#define AP_SSID "compile-only"\n'
+                f'#define AP_PASS "{random_secrets.token_hex(16)}"\n'
+                f'#define ACCESS_TOKEN "{random_secrets.token_hex(16)}"\n'
+            )
+            (sketch / "secrets.h").write_text(dummy_header, encoding="utf-8")
         build_dir = tmp / "output"
         args = [CLI, "compile", "--fqbn", board["fqbn"], "--build-path", build_dir]
         for prop in board.get("flags", []):

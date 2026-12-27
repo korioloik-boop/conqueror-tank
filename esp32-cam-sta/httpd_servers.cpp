@@ -9,6 +9,7 @@
 #include "httpd_servers.h"
 #include "serial_mux.h"
 #include "deck_html.h"
+#include "wifi_setup_http.h"
 
 static httpd_handle_t web_hd = NULL;
 static httpd_handle_t stream_hd = NULL;
@@ -323,6 +324,7 @@ void servers_init() {
   cfg.send_wait_timeout = 2;
 
   cfg.server_port = HTTP_PORT;
+  cfg.max_uri_handlers = 12;  // control, diagnostics and the isolated Wi-Fi setup pages
   cfg.ctrl_port = 32768;
   cfg.max_open_sockets = 3;  // deck + capture + control, all short-lived
   if (httpd_start(&web_hd, &cfg) == ESP_OK) {
@@ -332,6 +334,7 @@ void servers_init() {
     u.uri = "/capture"; u.handler = capture_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/control"; u.handler = control_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/health";  u.handler = health_handler;  httpd_register_uri_handler(web_hd, &u);
+    wifi_setup_register(web_hd);
   }
   cfg.server_port = STREAM_PORT;
   cfg.ctrl_port = 32769;
