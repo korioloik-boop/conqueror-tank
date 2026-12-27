@@ -162,6 +162,30 @@ static esp_err_t video_diag_handler(httpd_req_t *req) {
   return served(video_diag::response(req));
 }
 
+static esp_err_t dispatch_handler(httpd_req_t *req) {
+  if(!authorized(req))return ESP_OK;
+  HttpPermit permit(req);if(!permit.token)return session_conflict(req);
+  const auto m=serial_mux_dispatch_metrics();
+  char out[640];
+  const int n=snprintf(out,sizeof(out),
+    "{\"accepted\":%lu,\"busy\":%lu,\"invalid\":%lu,\"not_owner\":%lu,\"no_intent\":%lu,"
+    "\"written\":%lu,\"superseded\":%lu,\"cancelled\":%lu,\"expired\":%lu,\"pending\":%u,"
+    "\"high_water\":%u,\"stop_requests\":%lu,\"stop_written\":%lu,\"stop_pending\":%s,"
+    "\"intent\":%s,\"motion_written\":%s,\"writer_waits\":%lu,\"last_written_ticket\":%lu,"
+    "\"notices_dropped\":%lu}",
+    (unsigned long)m.accepted,(unsigned long)m.busy,(unsigned long)m.invalid,
+    (unsigned long)m.not_owner,(unsigned long)m.no_intent,(unsigned long)m.written,
+    (unsigned long)m.superseded,(unsigned long)m.cancelled,(unsigned long)m.expired,
+    unsigned(m.pending),unsigned(m.high_water),(unsigned long)m.stop_requests,
+    (unsigned long)m.stop_written,m.stop_pending?"true":"false",m.intent?"true":"false",
+    m.motion_written?"true":"false",(unsigned long)m.writer_waits,
+    (unsigned long)m.last_written_ticket,(unsigned long)m.notices_dropped);
+  if(n<0||size_t(n)>=sizeof(out))return ESP_FAIL;
+  httpd_resp_set_type(req,"application/json");
+  httpd_resp_set_hdr(req,"Cache-Control","no-store");
+  return served(httpd_resp_sendstr(req,out));
+}
+
 static esp_err_t health_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
   HttpPermit permit(req); if(!permit.token)return session_conflict(req);
@@ -297,10 +321,12 @@ static esp_err_t ws_handler(httpd_req_t *req) {
          !token_eq(v,ACCESS_TOKEN))return ESP_FAIL;
     }
     char sid[operator_session::IdLength+1]={};
-    if(!read_sid(req,sid)||!session.openWeb(fd,sid)){
+    const auto token=read_sid(req,sid)?session.openWeb(fd,sid):0;
+    if(!token){
       ws_status(req,"{session_busy}");
       return ESP_FAIL;
     }
+    if(!serial_mux_client_opened(fd,token))return ESP_FAIL;
     watch.opened(fd);
     return ws_status(req,"{link_up}");
   }
@@ -316,15 +342,17 @@ static esp_err_t ws_handler(httpd_req_t *req) {
   if (f.type != HTTPD_WS_TYPE_TEXT || !f.final || memchr(buf, 0, f.len)) return ESP_FAIL;
   if(!session.received(fd))return ESP_FAIL;
   watch.received(fd);
-  if (!serial_mux_client_input((const char *)buf, fd)) {
-    const char denied[] = "{pilot_busy}";
-    httpd_ws_frame_t reply = {};
-    reply.type = HTTPD_WS_TYPE_TEXT;
-    reply.payload = (uint8_t *)denied;
-    reply.len = sizeof(denied)-1;
-    httpd_ws_send_frame(req, &reply);
-  }
-  return ESP_OK;
+  const auto result=serial_mux_client_input((const char*)buf,fd);
+  if(result.status==command_dispatch::Status::Connectivity)return ESP_OK;
+  char status[128];
+  const int n=snprintf(status,sizeof(status),
+    "{\"dispatch\":\"%s\",\"N\":%u,\"ticket\":%lu,\"replaced\":%u}",
+    command_dispatch::name(result.status),unsigned(result.opcode),
+    (unsigned long)result.ticket,unsigned(result.replaced));
+  if(n<0||size_t(n)>=sizeof(status))return ESP_FAIL;
+  // This is admission, not physical completion. #33 moves status writes
+  // onto its generation-tagged, bounded network outbound worker.
+  return ws_status(req,status);
 }
 
 struct WsMsg { uint32_t generation; size_t len; char data[201]; };
@@ -345,14 +373,16 @@ static void ws_send_job(void *arg) {
   free(m);
 }
 
-void ws_broadcast(const char *json, size_t len) {
-  if (!ws_hd || len > 200) return;
-  const auto generation=session.webToken();
-  if(!generation)return;
+bool ws_publish_dispatch(uint32_t generation,const char *json,size_t len) {
+  if(!ws_hd||len>200||session.webFd(generation)<0)return false;
   WsMsg *m=(WsMsg*)malloc(sizeof(WsMsg));
-  if(!m)return;
+  if(!m)return false;
   m->generation=generation;m->len=len;memcpy(m->data,json,len);m->data[len]=0;
-  if(httpd_queue_work(ws_hd,ws_send_job,m)!=ESP_OK)free(m);
+  if(httpd_queue_work(ws_hd,ws_send_job,m)!=ESP_OK){free(m);return false;}
+  return true;
+}
+void ws_broadcast(const char *json,size_t len) {
+  ws_publish_dispatch(session.webToken(),json,len);
 }
 
 static void session_shutdown_job(void* arg){
@@ -406,6 +436,7 @@ void servers_init() {
     u.uri = "/capture"; u.handler = capture_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/control"; u.handler = control_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/health";  u.handler = health_handler;  httpd_register_uri_handler(web_hd, &u);
+    u.uri = "/dispatch";u.handler = dispatch_handler;httpd_register_uri_handler(web_hd,&u);
     wifi_setup_register(web_hd);
   }
   // Never evict the admitted stream or control socket for an extra client.

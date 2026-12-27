@@ -417,6 +417,7 @@ const vidReload = document.getElementById("vidreload");
 if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
 let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true;
+let driveTicket=0,cameraTicket=0;
 let wantsSession=true,retryTimer=null,busy=false;
 const lamp=$("lamp"),sessionBtn=$("sessionBtn");
 function linkState(ok,text){
@@ -477,13 +478,15 @@ function connect(){
     if(e.data==="{link_up}"){
       if(wsUp)return;
       admitted=true;linkState(true,"SESSION CONNECTED");
+      driveTicket=cameraTicket=0;
       resetIntent();loadStream();return;
     }
     if(e.data==="{link_down}"){
       lostLink("LINK DOWN");sock.close();return;
     }
     if(!wsUp)return;
-    if(e.data==="{pilot_busy}"){resetIntent();invalidateTarget();toast("Command rejected");return;}
+    if(e.data==="{pilot_busy}"){halt();invalidateTarget();toast("Command rejected");return;}
+    if(dispatchStatus(e.data))return;
     const m=/\{d_(\d+)\}/.exec(e.data);
     if(m){const cm=Number(m[1]);const el=$("dist");el.textContent=cm+" cm";el.className=cm<25?"near":"";}
   };
@@ -497,6 +500,53 @@ sessionBtn.onclick=()=>{
 function send(o) {
   if (!wsUp || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 1024) return false;
   try { ws.send(JSON.stringify(o)); return true; } catch (_) { return false; }
+}
+// Admission is not actuator feedback. Only exceptional outcomes for the
+// current command domain invalidate its intent; a busy sensor query must not
+// stop unrelated manual movement.
+function dispatchStatus(data) {
+  if(typeof data!=="string"||!data.startsWith('{"dispatch":'))return false;
+  let m;try{m=JSON.parse(data);}catch(_){return false;}
+  const n=Number(m.N),id=Number(m.ticket)>>>0;
+  const motion=[1,2,3,4,100,101,102,110,120,121].includes(n)||n===0&&pilotIntent;
+  const camera=n===5||n===106;
+  const latest=motion?driveTicket:cameraTicket;
+  const current=!id||!latest||((id-latest)>>>0)<0x80000000;
+  if(m.dispatch==="accepted"){
+    if(motion&&current)driveTicket=id;
+    if(camera&&current)cameraTicket=id;
+    return true;
+  }
+  if(m.dispatch==="written"||m.dispatch==="superseded")return true;
+  if(!current)return true;
+  if(camera){
+    invalidateTarget();clearCameraInput();toast("Camera command not delivered: "+m.dispatch);
+  }else if(motion&&m.dispatch!=="cancelled"){
+    // A rejection or expired motion can leave an older target in effect.
+    // Request STOP (or close the link if it cannot be submitted).
+    if(n===100||n===110){closeUnconfirmedStop();resetIntent();}
+    else halt(true);
+    toast("Motion command not delivered: "+m.dispatch);
+  }else if(!motion&&n!==21&&n!==22&&n!==23){
+    toast("Command not delivered: "+m.dispatch);
+  }
+  return true;
+}
+function closeUnconfirmedStop(){
+  if(wsUp&&ws){
+    wantsSession=false;busy=false;
+    const sock=ws;
+    linkState(false,"STOP • LINK CLOSED");
+    sock.close();
+  }
+}
+function sendStop(){
+  if(send({H:"t",N:100}))return true;
+  // Do not silently drop STOP behind ordinary buffered network traffic.
+  // Closing revokes the admitted session; the UNO's lease is the fallback
+  // if the connection itself cannot promptly close.
+  closeUnconfirmedStop();
+  return false;
 }
 function canPilot() { return wsUp && videoFresh && !document.hidden && document.hasFocus(); }
 function beginPilot(o) {
@@ -513,11 +563,11 @@ function resetIntent() {
   clearModes();
 }
 function halt(explicit=false) {
-  if (pilotIntent || explicit) send({H:"t",N:100});
+  if (pilotIntent || explicit) sendStop();
   resetIntent();
 }
 function releaseDrive() {
-  if (pilotIntent) send({H:"t",N:100});
+  if (pilotIntent) sendStop();
   pilotIntent=false; tankState=null; activeDirection=9;gpCommand=0;renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();

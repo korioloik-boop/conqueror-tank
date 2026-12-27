@@ -146,7 +146,7 @@ async def video_diag(request):
         return _deny()
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
-            async with s.get(f"{UPSTREAM}/video-diag",params=_session_params(request),allow_redirects=False) as r:
+            async with s.get(f"{UPSTREAM}{request.path}",params=_session_params(request),allow_redirects=False) as r:
                 if r.status==409:return web.json_response({"error":"active cockpit session required"},status=409)
                 if r.status != 200 or r.content_type != "application/json":
                     return web.json_response({"error": "diagnostics unavailable"}, status=502)
@@ -248,6 +248,7 @@ def main():
     app.router.add_get("/ws", ws)
     app.router.add_get("/capture", capture)
     app.router.add_get("/video-diag", video_diag)
+    app.router.add_get("/dispatch", video_diag)
     app.router.add_get("/control", control)
     app.router.add_get("/snap", snap)
     app.router.add_get("/snaps", snaps)

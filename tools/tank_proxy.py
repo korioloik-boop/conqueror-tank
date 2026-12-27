@@ -283,7 +283,7 @@ class Control:
             obj=_command(data)
             if obj is None:return False
             n=obj["N"]
-            if n==100:
+            if n in (100,110):
                 self.pilot=False
                 return await self._send(data)
             if n==121:
@@ -293,8 +293,8 @@ class Control:
                 return ok
             if n in MOTION:
                 if _motion_stop(obj):
-                    was=self.pilot;self.pilot=False
-                    return not was or await self._send(STOP)
+                    self.pilot=False
+                    return await self._send(STOP)
                 ok=await self._send(data)
                 if ok:self.pilot=True;self.pilot_at=now
                 return ok
@@ -377,7 +377,7 @@ async def video_diag(request):
     with request.app[OPERATOR].http_permit(request) as lease:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
-                async with s.get(f"{_web()}/video-diag",params=upstream_params(lease),allow_redirects=False) as r:
+                async with s.get(f"{_web()}{request.path}",params=upstream_params(lease),allow_redirects=False) as r:
                     if r.status != 200 or r.content_type != "application/json":
                         return web.json_response({"error":"diagnostics unavailable"},status=502)
                     try:
@@ -478,6 +478,7 @@ def main():
     app.router.add_get("/ws", ws)
     app.router.add_get("/capture", capture)
     app.router.add_get("/video-diag", video_diag)
+    app.router.add_get("/dispatch", video_diag)
     app.router.add_get("/control", control)
     app.router.add_get("/snap", snap)
     app.router.add_get("/snaps", snaps)
