@@ -452,13 +452,19 @@ function disconnectSession(){
 function connect(){
   if(!wantsSession||ws)return;
   if(!sid){wantsSession=false;linkState(false,"SESSION ID UNAVAILABLE");return;}
-  let sock;
+  let sock,admitted=false;
   try{sock=new WebSocket(wsUrl);}catch(_){wantsSession=false;linkState(false,"BAD WS URL");return;}
   ws=sock;linkState(false,"CONNECTING");
   sock.onopen=()=>{if(ws===sock)linkState(false,"WAITING FOR SESSION");};
   sock.onclose=()=>{
     if(ws!==sock)return;
     ws=null;
+    // A close before explicit admission might be a busy/full server whose
+    // WS status was lost. Never silently retry a rejected/unconfirmed
+    // candidate until it eventually takes another operator's place.
+    if(!admitted && wantsSession){
+      wantsSession=false;lostLink("SESSION UNAVAILABLE");return;
+    }
     lostLink(busy?"SESSION BUSY":wantsSession?"LINK DOWN • retrying":"DISCONNECTED");
     retryLink();
   };
@@ -470,7 +476,7 @@ function connect(){
     }
     if(e.data==="{link_up}"){
       if(wsUp)return;
-      linkState(true,"SESSION CONNECTED");
+      admitted=true;linkState(true,"SESSION CONNECTED");
       resetIntent();loadStream();return;
     }
     if(e.data==="{link_down}"){

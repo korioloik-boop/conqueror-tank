@@ -176,3 +176,9 @@ WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
 assert.equal(run("wsUp"),true);assert.equal(run("videoFresh"),false);
 assert.equal(sent.length,blocked,"new session does not replay a drive");
 console.log("Session refusal, explicit retry, video and command gating passed");
+
+run("disconnectSession();wantsSession=true;connect()");
+WS.last.onopen();WS.last.close();
+assert.equal(run("wantsSession"),false,"an unconfirmed handshake cannot repeatedly attempt takeover");
+assert.equal(run("wsUp"),false);
+console.log("Unconfirmed handshake remains disconnected until explicit retry");

@@ -7,7 +7,7 @@ first authenticated WebSocket admitted owns the live cockpit. A second tab
 the other route sees **SESSION BUSY**. It does not start video, poll live
 diagnostics, change settings, or send commands. Close it or leave it waiting.
 Use **Disconnect** in the active cockpit (or close that tab), then **Retry
-session** in the other one. A refused page never retries in the background.
+session** in the other one. A refused page never retries in the background. If a socket closes before explicit admission (for example a full server before the busy status arrives), the page shows session unavailable and likewise needs an explicit Retry/Connect.
 
 An operator still has concurrent independent connections: one command WS,
 one MJPEG stream, and short authenticated HTTP requests for live snapshots,
