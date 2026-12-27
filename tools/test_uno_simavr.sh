@@ -2,7 +2,7 @@
 # Real AVR CPU simulation against the production sketch ELF, no flashing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-elf="${1:-build/uno/ConquerorCar_Driver_20220311.ino.elf}"
+if [[ $# -gt 0 ]]; then elf="$1"; else elf="$(python3 tools/firmware.py elf uno)"; fi
 [[ -f "$elf" ]] || { echo "Build UNO first with tools/build_firmware.sh uno"; exit 2; }
 mkdir -p build/tests
 # Debian/Ubuntu install: libsimavr-dev libsimavrparts1 simavr build-essential.

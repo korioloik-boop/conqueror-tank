@@ -1,0 +1,55 @@
+{
+  "cli": "1.2.2",
+  "cores": {
+    "uno": {
+      "id": "arduino:avr",
+      "version": "1.8.6",
+      "libraries": {
+        "FastLED": "3.6.0",
+        "IRremote": "2.8.0",
+        "Servo": "1.2.2"
+      }
+    },
+    "esp32": {
+      "id": "esp32:esp32",
+      "version": "3.2.1",
+      "index": "https://espressif.github.io/arduino-esp32/package_esp32_index.json"
+    }
+  },
+  "targets": {
+    "uno": {
+      "core": "uno",
+      "sketch": "ConquerorCar_Driver_20220311",
+      "fqbn": "arduino:avr:uno",
+      "flags": [
+        "compiler.cpp.extra_flags=-mcall-prologues",
+        "compiler.c.extra_flags=-mcall-prologues",
+        "compiler.c.elf.extra_flags=-Wl,--relax"
+      ],
+      "files": [
+        "hex",
+        "elf"
+      ]
+    },
+    "s3": {
+      "core": "esp32",
+      "sketch": "esp32-cam-sta",
+      "fqbn": "esp32:esp32:esp32s3:FlashSize=8M,PartitionScheme=default_8MB,PSRAM=opi",
+      "files": [
+        "bin",
+        "bootloader.bin",
+        "partitions.bin"
+      ]
+    },
+    "wrover": {
+      "core": "esp32",
+      "sketch": "esp32-cam-sta",
+      "fqbn": "esp32:esp32:esp32:FlashSize=4M,PartitionScheme=no_ota,PSRAM=enabled",
+      "files": [
+        "bin",
+        "bootloader.bin",
+        "partitions.bin"
+      ]
+    }
+  }
+}

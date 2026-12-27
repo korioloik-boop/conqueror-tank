@@ -1,0 +1,4 @@
+# Embedded deck tests compare original UTF-8 bytes to the gzip payload.
+deck/index.html text eol=lf
+*.sh text eol=lf
+Makefile text eol=lf

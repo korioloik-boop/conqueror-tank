@@ -1,12 +1,34 @@
 name: Firmware and regression tests
 on:
+  # A fork branch with an open PR should not run the same matrix twice.
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      validation:
+        description: Which optional validation suite should run?
+        required: true
+        default: full
+        type: choice
+        options:
+          - full
+          - uno-linux
+concurrency:
+  group: firmware-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.validation }}
+  cancel-in-progress: true
 permissions:
   contents: read
+
 jobs:
   host:
-    runs-on: ubuntu-24.04
+    if: inputs.validation != 'uno-linux'
+    strategy:
+      fail-fast: false
+      matrix:
+        # No Linux or macOS runner is allocated on push / pull_request.
+        os: ${{ fromJSON(inputs.validation == 'full' && '["windows-2022","ubuntu-24.04","macos-26"]' || '["windows-2022"]') }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -19,32 +41,58 @@ jobs:
         with:
           node-version: '24'
       - run: python -m pip install -r requirements-dev.txt
-      - run: tools/test_host.sh
-  uno:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: arduino/setup-arduino-cli@v2
-        with:
-          version: '1.2.2'
-      - run: tools/setup_firmware.sh uno
-      - run: tools/build_firmware.sh uno
-      - run: sudo apt-get update && sudo apt-get install -y build-essential simavr libsimavr-dev libsimavrparts1
-      - run: tools/test_uno_simavr.sh
-  esp32:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
+      - name: Run Python, browser-state and C++ host regressions
+        env:
+          CXX: ${{ runner.os == 'Windows' && 'clang++' || 'c++' }}
+        run: python tools/firmware.py test
+
+  firmware:
+    # Each platform exercises all profiles; S3 and WROVER share the installed core.
     strategy:
       fail-fast: false
       matrix:
-        board: [s3, wrover]
+        os: ${{ fromJSON(inputs.validation == 'full' && '["windows-2022","ubuntu-24.04","macos-26"]' || inputs.validation == 'uno-linux' && '["ubuntu-24.04"]' || '["windows-2022"]') }}
+        family: ${{ fromJSON(inputs.validation == 'uno-linux' && '["uno"]' || '["uno","esp32"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - id: pin
+        shell: bash
+        run: echo "version=$(python tools/firmware.py tool-version)" >> "$GITHUB_OUTPUT"
       - uses: arduino/setup-arduino-cli@v2
         with:
-          version: '1.2.2'
-      - run: tools/setup_firmware.sh esp32
-      - run: tools/build_firmware.sh ${{ matrix.board }}
-        env:
-          CI_DUMMY_SECRETS: '1'
+          version: ${{ steps.pin.outputs.version }}
+      - name: Install native GNU Make when missing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: if (-not (Get-Command make -ErrorAction SilentlyContinue)) { choco install make --yes --no-progress }
+      - name: Non-hardware entry-point tests
+        run: python -m unittest discover -s tests -p test_firmware_workflow.py
+      - run: make help PYTHON=python
+      - name: Set up UNO
+        if: matrix.family == 'uno'
+        run: make setup TARGET=uno PYTHON=python
+      - name: Build UNO
+        if: matrix.family == 'uno'
+        run: make build TARGET=uno PYTHON=python
+      - name: Run existing AVR simulator against the resulting ELF
+        if: matrix.family == 'uno' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential simavr libsimavr-dev libsimavrparts1
+          tools/test_uno_simavr.sh
+      - name: Set up the ESP core
+        if: matrix.family == 'esp32'
+        run: make setup TARGET=s3 PYTHON=python
+      - name: Build S3 with isolated dummy credentials
+        if: matrix.family == 'esp32'
+        run: make build TARGET=s3 DUMMY=1 PYTHON=python
+      - name: Build WROVER with isolated dummy credentials
+        if: matrix.family == 'esp32'
+        run: make build TARGET=wrover DUMMY=1 PYTHON=python
+      - name: Verify clean works and does not touch source
+        run: make clean PYTHON=python
