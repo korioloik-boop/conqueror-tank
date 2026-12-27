@@ -26,7 +26,7 @@ class NetworkTests(unittest.TestCase):
                'ACCESS_TOKEN':secrets.token_hex(16)}
         (cls.folder/'secrets.h').write_text(''.join(f'#define {k} {json.dumps(v)}\n' for k,v in cfg.items()))
         cls.binary = cls.folder / ('network.exe' if os.name == 'nt' else 'network')
-        subprocess.run([os.environ.get('CXX') or 'c++','-std=c++11','-Wall','-Wextra','-Werror',
+        subprocess.run([os.environ.get('CXX') or 'c++','-std=c++17','-Wall','-Wextra','-Werror',
                         *(['-D_CRT_SECURE_NO_WARNINGS'] if os.name == 'nt' else []),
                         '-DCONFIG_IDF_TARGET_ESP32S3','-I',str(cls.folder),'-I',str(FAKES),
                         str(cls.folder/'net.cpp'),str(ROOT/'tests/wifi_behavior.cpp'),'-o',str(cls.binary)],check=True)
