@@ -1,0 +1,120 @@
+# ESP32 UART command dispatcher
+
+The UART still uses the existing JSON frame format, existing supported
+command IDs and 9600 baud, 8N1. That is at most 960 bytes/s of wire
+payload, before device scheduling. A 49-byte both-track command takes
+roughly 51 ms on the wire, and two 31-byte camera requests at 10 Hz would
+consume 620 bytes/s alone. Motion, camera, light and read-only polling
+must therefore share a bounded scheduler rather than race for FIFO space.
+
+## Policy and scheduling
+
+The one-operator transport gate remains in force. Admission and close
+callbacks open/close the dispatcher for the admitted transport; queued
+ordinary work and intent are discarded on close, and a priority STOP is
+scheduled if motion was active or pending. A generation associated with
+the WebSocket at admission is retained on deferred outcome notices so
+a notice for an old connection cannot be relabelled for its replacement.
+
+- The ordinary queue contains at most eight frames of up to 95 bytes.
+  There is one separate replaceable keepalive and one separate STOP slot.
+  STOP, neutral N102/N120, and explicit N110 clear/programming cannot be
+  refused because the ordinary queue is full. Existing N100/neutral
+  normalization is preserved; N110 retains its original frame and reply.
+- A STOP is a barrier: cancel all earlier ordinary requests and pending
+  renewals, clear motion intent, and hand off the STOP first. A **new**
+  explicit request accepted after a barrier is ordered after it. An
+  internal STOP is never aged out. Repeated pending STOP requests replace
+  the prior one and the counters account for that. This does not recall
+  bytes already on the UART or prove that the UNO executed the STOP.
+- N120/N102 absolute both-track targets replace older pending absolute
+  drive targets unless separated by a legacy discrete motion command.
+  N5 absolute camera targets replace earlier compatible targets, including
+  both-axis targets; relative N106 steps and a both-axis request before
+  a single-axis request are ordering barriers. Discrete legacy commands
+  and RGB operations preserve order within their own domains. Identical
+  read-only query frames may coalesce; differently tagged queries do not.
+- Priority is STOP, changed drive target, renewal of an already handed-off
+  motion, other actuators, then read-only queries. A waiting renewal cannot
+  keep an older drive target in effect while a newer target is pending.
+  Sending a new motion frame itself arms the UNO's lease, so a redundant
+  pending renewal is accounted as superseded. No renewal can start motion.
+- Ordinary pending work expires after 500 ms, independently of other
+  admission activity; an aged drive/renewal cancels intent and schedules
+  STOP. The existing ESP32 motion-intent lease is 1600 ms. Ordinary queries,
+  LEDs and camera requests cannot renew it. The UNO has its own independent
+  lease; actual stopping latency is not measured by this implementation.
+- A dedicated UART-only FreeRTOS writer task (5 ms nominal tick, 4096-byte
+  task stack) owns all writes. It uses complete-frame capacity checks and
+  paces ordinary handoffs by byte time; space for the usual N100 STOP frame
+  is reserved. The state lock covers only bounded memory/state operations
+  and the capacity-checked UART handoff, not socket writes, allocation or
+  logging. The network worker/liveness refactor remains #33. No hardware
+  timing guarantee follows from nominal tick/byte arithmetic.
+
+`command_dispatch.h` is the scheduler policy and uses opaque bounded bytes
+and a classified command. The existing cJSON parser and UART adapter in
+`serial_mux.cpp` supply that representation, including the internal STOP
+frame. This is the boundary for a future codec/baud change; neither is
+changed here. Validation remains limited to supported IDs and relevant
+existing selector/range checks, not a new strict JSON schema (#1).
+
+## Admission versus execution
+
+The WebSocket now returns a small JSON status separate from the existing
+UNO UART replies. Example: `{"dispatch":"accepted","N":120,"ticket":12,"replaced":1}`
+means ticket 12 was admitted and one older request was superseded, **not**
+that the physical robot has reached a target. `busy` is queue pressure,
+`invalid` an unsupported or unrecognized command/selector, `not_owner`
+a nonadmitted transport, and `no_intent` a renewal without an active
+intent. Connectivity-only heartbeats do not consume UART queue slots.
+Stock TCP framing and UNO replies are retained without extra status text.
+
+A bounded 16-notice queue publishes generation-tagged `cancelled` or
+`expired` outcomes on a best-effort basis, paced outside the UART writer.
+Successful UART handoff and superseded outcomes are counted, rather than
+sending a second status for every admitted request; existing tagged UNO
+responses still arrive for the commands that already support them. The
+browser distinguishes sensor pressure from motion rejection, marks uncertain
+camera targets, and stops or closes the session if motion/STOP is rejected
+or STOP cannot be submitted. No automatic replay is introduced.
+
+An authenticated, admitted operator can read `GET /dispatch` on port 80
+(with its session SID), or through the existing authenticated proxy.
+Counters are per boot. For accepted requests their conservation relation
+(modulo 32-bit counter rollover) is:
+
+`accepted = written + superseded + cancelled + expired + pending`
+
+`written` means handed to the UART API, not an execution acknowledgement.
+`pending` counts accepted ordinary, renewal and STOP frames that are not
+yet accounted. Internal (boot/expiry/close) STOPs have separate
+`stop_requests` / `stop_written` counts; `stop_pending` also covers those.
+`high_water`, `writer_waits` (includes ordinary pacing), rejection counters,
+`last_written_ticket` and `notices_dropped` (local notice-ring overflow)
+help diagnose pressure. Network notification delivery can still fail;
+these lifetime counters are the authoritative accounting, not the number
+of status messages observed by the browser.
+
+## Validation
+
+`make test` exercises the production bounded scheduler with injected time
+and ordinary 9600-baud modeled wire service, simultaneous requests,
+coalescing/order, lease and neutral transitions, reconnect, wraparound,
+and the acceptance conservation equation. It also checks browser status
+handling and authenticated proxy diagnostics. `make build TARGET=s3 DUMMY=1`
+and `make build TARGET=wrover DUMMY=1` compile the matched board profiles.
+No firmware is uploaded or physical movement performed by these tests;
+actual UART, WebSocket, and end-to-end stopping/latency/heap behavior remain
+hardware measurement tasks.
+
+Local compile-only resource usage with the pinned ESP32 core 3.2.1:
+
+| Target | Program storage | Static RAM |
+| --- | ---: | ---: |
+| S3 | 1,106,242 bytes / 3,342,336 | 56,616 bytes / 327,680 |
+| WROVER | 1,141,998 bytes / 2,097,152 | 56,856 bytes / 327,680 |
+
+The task stack and runtime allocations are not included in the static RAM
+figures. The stock TCP transport's asynchronous outbound/liveness changes
+are intentionally isolated in #33.

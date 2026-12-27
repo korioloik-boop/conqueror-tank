@@ -2,86 +2,142 @@
 #include "config.h"
 #include "serial_mux.h"
 #include "network_transport.h"
-#include "pilot_lease.h"
+#include "command_dispatch.h"
 #include "cJSON.h"
 
 static String rx_uno;
 static uint32_t rx_generation=0;
 static SemaphoreHandle_t tx_mux;
-static PilotLease pilot;
-static bool stopPending = true;
 
-// All writes and lease decisions serialize under tx_mux; never block waiting
-// for UART capacity. STOP is retried and the UNO independently expires motion.
-static bool uno_write_locked(const char *s) {
-  const size_t n = strlen(s);
-  if (Serial2.availableForWrite() < (int)n) return false;
-  return Serial2.write((const uint8_t *)s, n) == n;
+// Wire adapter only. Classification and bytes remain separate from scheduling.
+namespace cd = command_dispatch;
+static cd::Frame stop_frame(uint8_t opcode=100) {
+  cd::Frame f;
+  static constexpr char payload[]="{\"N\":100}";
+  f.assign(cd::Kind::Stop,opcode,payload,sizeof(payload)-1);
+  return f;
 }
-static void revoke_locked() {
-  pilot.clear();
-  stopPending = !uno_write_locked("{\"N\":100}");
-}
+static cd::State dispatcher(stop_frame());
+static_assert(DEADMAN_MS==cd::LeaseMs,"keep dispatcher lease in sync with config");
+
 static bool number_in(cJSON *obj, const char *key, int lo, int hi) {
   auto *x = cJSON_GetObjectItemCaseSensitive(obj, key);
   return cJSON_IsNumber(x) && x->valuedouble >= lo && x->valuedouble <= hi &&
          x->valuedouble == x->valueint;
 }
-bool serial_mux_client_input(const char *blob, int source) {
-  if (!strcmp(blob, "{Heartbeat}")) return true; // connectivity only
-  if (strlen(blob) > 95) return false;
-  auto *doc = cJSON_ParseWithOpts(blob, nullptr, true);
-  if (!doc || !cJSON_IsObject(doc) || !number_in(doc, "N", 1, 121)) {
-    cJSON_Delete(doc); return false;
-  }
-  const int n = cJSON_GetObjectItemCaseSensitive(doc, "N")->valueint;
-  const bool motion = n == 1 || n == 2 || n == 3 || n == 4 || n == 101 || n == 102 || n == 120;
-  bool valid = true, stopped = false;
-  if (n == 101) valid = number_in(doc, "D1", 1, 3);
-  if (n == 102) {
-    valid = number_in(doc, "D1", 1, 9);
-    stopped = valid && cJSON_GetObjectItemCaseSensitive(doc, "D1")->valueint == 9;
-  }
-  if (n == 120) {
-    valid = number_in(doc,"D1",0,255) && number_in(doc,"D2",0,2) &&
-            number_in(doc,"D3",0,255) && number_in(doc,"D4",0,2);
-    if (valid) stopped =
-        (cJSON_GetObjectItemCaseSensitive(doc,"D1")->valueint == 0 || cJSON_GetObjectItemCaseSensitive(doc,"D2")->valueint == 0) &&
-        (cJSON_GetObjectItemCaseSensitive(doc,"D3")->valueint == 0 || cJSON_GetObjectItemCaseSensitive(doc,"D4")->valueint == 0);
+static int number(cJSON *doc,const char *key) {
+  const auto* x=cJSON_GetObjectItemCaseSensitive(doc,key);
+  return x ? x->valueint : 0;
+}
+static cd::Frame parse_frame(const char *blob) {
+  cd::Frame f;
+  if(!blob)return f;
+  if(!strcmp(blob,"{Heartbeat}")){f.kind=cd::Kind::Connectivity;return f;}
+  const size_t len=strlen(blob);
+  if(!len || len>cd::MaxPayload)return f;
+  auto* doc=cJSON_ParseWithOpts(blob,nullptr,true);
+  if(!doc||!cJSON_IsObject(doc)||!number_in(doc,"N",1,121)){cJSON_Delete(doc);return f;}
+  const int n=number(doc,"N");
+  f.opcode=uint8_t(n);
+  cd::Kind kind=cd::Kind::Invalid;
+  bool priority_stop=false;
+  switch(n) {
+    // The existing cockpit absolute both-track and rocker commands are
+    // replaceable latest targets; other legacy motion commands retain order.
+    case 1:case 2:case 3:case 4: kind=cd::Kind::DriveDiscrete;break;
+    case 101: if(number_in(doc,"D1",1,3))kind=cd::Kind::DriveDiscrete;break;
+    case 102:
+      if(number_in(doc,"D1",1,9)) {
+        kind=cd::Kind::DriveLatest;priority_stop=number(doc,"D1")==9;
+      }
+      break;
+    case 120:
+      if(number_in(doc,"D1",0,255)&&number_in(doc,"D2",0,2)&&
+         number_in(doc,"D3",0,255)&&number_in(doc,"D4",0,2)) {
+        kind=cd::Kind::DriveLatest;
+        priority_stop=(!number(doc,"D1")||!number(doc,"D2"))&&
+                      (!number(doc,"D3")||!number(doc,"D4"));
+      }
+      break;
+    case 5:
+      if(number_in(doc,"D1",1,3)&&number_in(doc,"D2",INT16_MIN,INT16_MAX))
+        kind=number(doc,"D1")==1?cd::Kind::Pan:number(doc,"D1")==2?cd::Kind::Tilt:cd::Kind::Both;
+      break;
+    case 106: if(number_in(doc,"D1",1,5))kind=cd::Kind::CameraRelative;break;
+    case 7:case 8:case 105: kind=cd::Kind::Light;break;
+    case 21: if(number_in(doc,"D1",1,2))kind=cd::Kind::Query;break;
+    case 22: if(number_in(doc,"D1",0,2))kind=cd::Kind::Query;break;
+    case 23: kind=cd::Kind::Query;break;
+    case 121: kind=cd::Kind::Keepalive;break;
+    case 100: priority_stop=true;break;
+    // Explicit clear/programming also cancels old targets; retain its
+    // original N110 payload and tagged reply.
+    case 110: kind=cd::Kind::Stop;break;
+    default: break;
   }
   cJSON_Delete(doc);
-  if (!valid || xSemaphoreTake(tx_mux, pdMS_TO_TICKS(20)) != pdTRUE) return false;
-  const uint32_t now = millis();
-  if (pilot.expired(now, DEADMAN_MS)) revoke_locked();
-  bool ok = false;
-  if (n == 100) { revoke_locked(); ok = true; } // emergency stop from the admitted controller
-  else if (n == 121) {
-    if (!stopPending && pilot.refresh(source, now, DEADMAN_MS)) ok = uno_write_locked(blob);
-  } else if (motion && stopped) {
-    if (pilot.owner == source) { revoke_locked(); ok = true; }
-  } else if (motion) {
-    if (!stopPending && (pilot.owner == PilotLease::none || pilot.owner == source) &&
-        uno_write_locked(blob)) { pilot.acquire(source, now); ok = true; }
-  } else {
-    // Only the admitted transport reaches this function. Preserve the existing
-    // independent pilot lease for motion and actuator/sensor commands.
-    if (!stopPending && ((n >= 21 && n <= 23) ||
-        pilot.owner == PilotLease::none || pilot.owner == source)) ok = uno_write_locked(blob);
+  // Preserve the established neutral/STOP normalization.
+  if(priority_stop)return stop_frame(uint8_t(n));
+  if(kind!=cd::Kind::Invalid)f.assign(kind,uint8_t(n),blob,len);
+  return f;
+}
+
+// Single writer task. Pace ordinary handoffs by byte time so the hardware
+// FIFO does not fill with a backlog of old frames. Reserve room for canonical
+// STOP; a frame already on the wire cannot be preempted. No socket calls here.
+static uint32_t tx_at=0, tx_span=0;
+static bool uart_write(const cd::Frame& f,bool urgent,uint32_t now) {
+  if(!urgent && uint32_t(now-tx_at)<tx_span)return false;
+  const int reserve=urgent?0:int(sizeof("{\"N\":100}")-1);
+  if(Serial2.availableForWrite()<int(f.len)+reserve)return false;
+  const uint32_t elapsed=uint32_t(now-tx_at);
+  const uint32_t remaining=elapsed<tx_span?tx_span-elapsed:0;
+  if(Serial2.write((const uint8_t*)f.bytes,f.len)!=f.len)return false;
+  tx_at=millis();
+  tx_span=remaining+(uint32_t(f.len)*10000u+UNO_BAUD-1)/UNO_BAUD+1;
+  return true;
+}
+static void dispatch_task(void*) {
+  const TickType_t period=pdMS_TO_TICKS(5)?pdMS_TO_TICKS(5):1;
+  for(;;) {
+    if(xSemaphoreTake(tx_mux,portMAX_DELAY)==pdTRUE) {
+      const uint32_t now=millis();
+      dispatcher.tick(now,[&](const cd::Frame& f,bool urgent){return uart_write(f,urgent,now);});
+      xSemaphoreGive(tx_mux);
+    }
+    vTaskDelay(period);
   }
-  xSemaphoreGive(tx_mux);
-  return ok;
+}
+bool serial_mux_client_opened(int source,uint32_t generation) {
+  if(!tx_mux||xSemaphoreTake(tx_mux,portMAX_DELAY)!=pdTRUE)return false;
+  const bool ok=dispatcher.open(source,generation);
+  xSemaphoreGive(tx_mux);return ok;
+}
+cd::Result serial_mux_client_input(const char *blob, int source) {
+  const auto frame=parse_frame(blob);
+  if(!tx_mux||xSemaphoreTake(tx_mux,portMAX_DELAY)!=pdTRUE)
+    return {cd::Status::Busy,frame.opcode,0,0};
+  auto result=dispatcher.submit(frame,source,millis());
+  xSemaphoreGive(tx_mux);return result;
 }
 void serial_mux_client_closed(int source) {
-  // Closure must finish revocation before the session gate admits another
-  // source. This mutex covers only bounded, nonblocking serial writes/state.
-  if (xSemaphoreTake(tx_mux, portMAX_DELAY) != pdTRUE) return;
-  if (pilot.owner == source) revoke_locked();
+  if(!tx_mux||xSemaphoreTake(tx_mux,portMAX_DELAY)!=pdTRUE)return;
+  dispatcher.close(source);
   xSemaphoreGive(tx_mux);
+}
+cd::Metrics serial_mux_dispatch_metrics() {
+  if(!tx_mux||xSemaphoreTake(tx_mux,portMAX_DELAY)!=pdTRUE)return {};
+  auto m=dispatcher.metrics();xSemaphoreGive(tx_mux);return m;
+}
+bool serial_mux_dispatch_notice(cd::Notice& out) {
+  if(!tx_mux||xSemaphoreTake(tx_mux,0)!=pdTRUE)return false;
+  const bool got=dispatcher.notice(out);xSemaphoreGive(tx_mux);return got;
 }
 void serial_mux_init() {
   tx_mux = xSemaphoreCreateMutex();
   if (!tx_mux) { ESP.restart(); return; }
   Serial2.begin(UNO_BAUD, SERIAL_8N1, UNO_RX_PIN, UNO_TX_PIN);
+  if(xTaskCreate(dispatch_task,"uart_dispatch",4096,nullptr,2,nullptr)!=pdPASS){ESP.restart();return;}
   rx_uno.reserve(200);
 }
 
@@ -98,9 +154,17 @@ void serial_mux_pump() {
     }
   }
 
-  if (xSemaphoreTake(tx_mux, 0) == pdTRUE) {
-    if (pilot.expired(millis(), DEADMAN_MS)) revoke_locked();
-    if (stopPending) stopPending = !uno_write_locked("{\"N\":100}");
-    xSemaphoreGive(tx_mux);
+  // Publication runs outside the TX task and state lock. Generation is
+  // attached at admission, never re-tagged when a later session connects.
+  static uint32_t notice_at=0;
+  if(uint32_t(millis()-notice_at)>=50) {
+    notice_at=millis();cd::Notice notice;
+    if(serial_mux_dispatch_notice(notice)) {
+      char status[96];
+      const int n=snprintf(status,sizeof(status),
+        "{\"dispatch\":\"%s\",\"N\":%u,\"ticket\":%lu}",cd::name(notice.outcome),
+        unsigned(notice.opcode),(unsigned long)notice.ticket);
+      if(n>0&&size_t(n)<sizeof(status))network_transport::publishStatus(notice.generation,status,size_t(n));
+    }
   }
 }

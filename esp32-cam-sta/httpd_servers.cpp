@@ -164,6 +164,30 @@ static esp_err_t video_diag_handler(httpd_req_t *req) {
   return served(video_diag::response(req));
 }
 
+static esp_err_t dispatch_handler(httpd_req_t *req) {
+  if(!authorized(req))return ESP_OK;
+  HttpPermit permit(req);if(!permit.token)return session_conflict(req);
+  const auto m=serial_mux_dispatch_metrics();
+  char out[640];
+  const int n=snprintf(out,sizeof(out),
+    "{\"accepted\":%lu,\"busy\":%lu,\"invalid\":%lu,\"not_owner\":%lu,\"no_intent\":%lu,"
+    "\"written\":%lu,\"superseded\":%lu,\"cancelled\":%lu,\"expired\":%lu,\"pending\":%u,"
+    "\"high_water\":%u,\"stop_requests\":%lu,\"stop_written\":%lu,\"stop_pending\":%s,"
+    "\"intent\":%s,\"motion_written\":%s,\"writer_waits\":%lu,\"last_written_ticket\":%lu,"
+    "\"notices_dropped\":%lu}",
+    (unsigned long)m.accepted,(unsigned long)m.busy,(unsigned long)m.invalid,
+    (unsigned long)m.not_owner,(unsigned long)m.no_intent,(unsigned long)m.written,
+    (unsigned long)m.superseded,(unsigned long)m.cancelled,(unsigned long)m.expired,
+    unsigned(m.pending),unsigned(m.high_water),(unsigned long)m.stop_requests,
+    (unsigned long)m.stop_written,m.stop_pending?"true":"false",m.intent?"true":"false",
+    m.motion_written?"true":"false",(unsigned long)m.writer_waits,
+    (unsigned long)m.last_written_ticket,(unsigned long)m.notices_dropped);
+  if(n<0||size_t(n)>=sizeof(out))return ESP_FAIL;
+  httpd_resp_set_type(req,"application/json");
+  httpd_resp_set_hdr(req,"Cache-Control","no-store");
+  return served(httpd_resp_sendstr(req,out));
+}
+
 static esp_err_t health_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
   HttpPermit permit(req); if(!permit.token)return session_conflict(req);
@@ -320,6 +344,7 @@ static esp_err_t ws_handler(httpd_req_t *req) {
       ws_status(req,"{session_busy}");
       return ESP_FAIL;
     }
+    if(!serial_mux_client_opened(fd,token))return ESP_FAIL;
     watch.opened(fd);
     network_transport::opened(token,network_transport::Channel::web);
     return ws_status(req,"{link_up}");
@@ -343,13 +368,17 @@ static esp_err_t ws_handler(httpd_req_t *req) {
   const auto generation=session.webToken(fd);
   if(!generation)return ESP_FAIL;
   network_transport::recordRx(generation);
-  const bool accepted=serial_mux_client_input((const char *)buf,fd);
-  if(strcmp((const char*)buf,"{Heartbeat}"))network_transport::recordCommand(generation,accepted);
-  if(!accepted){
-    constexpr char denied[]="{pilot_busy}";
-    if(!network_transport::publishStatus(generation,denied,sizeof(denied)-1))return ESP_FAIL;
-  }
-  return ESP_OK;
+  const auto result=serial_mux_client_input((const char*)buf,fd);
+  if(result.status==command_dispatch::Status::Connectivity)return ESP_OK;
+  network_transport::recordCommand(generation,result.accepted());
+  char status[128];
+  const int n=snprintf(status,sizeof(status),
+    "{\"dispatch\":\"%s\",\"N\":%u,\"ticket\":%lu,\"replaced\":%u}",
+    command_dispatch::name(result.status),unsigned(result.opcode),
+    (unsigned long)result.ticket,unsigned(result.replaced));
+  if(n<0||size_t(n)>=sizeof(status))return ESP_FAIL;
+  // Admission status uses the same generation-tagged outbound queue.
+  return network_transport::publishStatus(generation,status,size_t(n))?ESP_OK:ESP_FAIL;
 }
 
 static void ws_send_job(void* arg){
@@ -445,6 +474,7 @@ void servers_init() {
     u.uri = "/capture"; u.handler = capture_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/control"; u.handler = control_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/health";  u.handler = health_handler;  httpd_register_uri_handler(web_hd, &u);
+    u.uri = "/dispatch";u.handler = dispatch_handler;httpd_register_uri_handler(web_hd,&u);
     wifi_setup_register(web_hd);
   }
   // Never evict the admitted stream or control socket for an extra client.

@@ -15,8 +15,9 @@ outbound socket work from the UART reader/control loop.
 - A separate 4 KiB-stack network worker owns legacy TCP accepts, reads,
   heartbeat and writes, and schedules **at most one** ordinary WS delivery job
   at any time. It never waits for UART TX capacity. The Arduino loop still
-  services UART and the existing lease policy; the dedicated dispatcher from
-  #32 is a separate stage. Generation tags survive a close/reopen, including
+  services UART receive. The dedicated UART dispatch task (#32) retains its
+  independent TX/STOP/lease policy and publications never perform network work
+  while holding its lock. Generation tags survive a close/reopen, including
   an already scheduled old job. Closing the owner clears pending records. A UART brace message also remembers the generation at its opening byte; a partial blob crossing a session change is discarded. The unchanged UART protocol does not identify a delayed reply that begins entirely after a new session opens.
 - WS delivery runs on the socket-owning HTTPD task to avoid concurrent socket
   writers and FD-reuse races: one complete, unmasked text frame, one
@@ -64,7 +65,7 @@ a telemetry frame to drain. This is a software scheduling property, not a
 claim that all network syscalls are constant-time or that MCU/RTOS latency
 has been measured. Receiving an incomplete WS request, camera/network
 framebuffer separation, global socket budgeting/recovery and the UART
-dispatcher/codec are separate issues (#10, #7, #32, #28).
+codec are separate issues (#10, #7, #28). The dispatcher (#32) remains independent.
 
 ## Verification
 

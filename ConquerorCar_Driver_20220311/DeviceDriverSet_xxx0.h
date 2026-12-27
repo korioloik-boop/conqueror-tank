@@ -13,6 +13,7 @@
 
 /*RBG LED*/
 #include "FastLED.h"
+#include "RgbRefreshState.h"
 class DeviceDriverSet_RBGLED
 {
 public:
@@ -22,13 +23,14 @@ public:
   void DeviceDriverSet_RBGLED_Test(void);
 #endif
   void DeviceDriverSet_RBGLED_Color(uint8_t LED_s, uint8_t r, uint8_t g, uint8_t b);
+  void DeviceDriverSet_RBGLED_Render(CRGB colour);
 
-public:
 private:
 #define PIN_RBGLED 4
 #define NUM_LEDS 1
-public:
+  static_assert(NUM_LEDS == 1, "RGB refresh cache is for the single shield LED");
   CRGB leds[NUM_LEDS];
+  RgbRefreshState lastRefresh;
 };
 
 /*Key Detection*/

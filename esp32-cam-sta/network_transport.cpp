@@ -46,6 +46,7 @@ void acceptLegacy(){
   if(legacyToken||rip[0]!=192||rip[1]!=168||rip[2]!=4){nc.stop();return;}
   const auto token=operator_legacy_claim();
   if(!token){nc.stop();return;}
+  if(!serial_mux_client_opened(operator_session::Legacy,0)){operator_legacy_release(token);nc.stop();return;}
   client=nc;legacyToken=token;rxLen=0;hbAt=millis();hbAnswered=true;hbMissed=0;
   opened(token,Channel::legacy);
 }
@@ -61,8 +62,8 @@ void legacyInput(){
         hbAnswered=true;hbMissed=0;
         serial_mux_client_input("{\"N\":121}",operator_session::Legacy);
       }else{
-        const bool ok=serial_mux_client_input(rx,operator_session::Legacy);
-        recordCommand(legacyToken,ok);
+        const auto result=serial_mux_client_input(rx,operator_session::Legacy);
+        recordCommand(legacyToken,result.accepted());
       }
       rxLen=0;
     }
