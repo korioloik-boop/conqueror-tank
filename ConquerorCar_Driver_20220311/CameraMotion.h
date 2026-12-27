@@ -5,10 +5,10 @@
 // Adjust calibrated limits for the mount, never beyond 0..180 degrees.
 namespace camera_motion {
 constexpr uint8_t PanMin = 0, PanMax = 180, TiltMin = 30, TiltMax = 110;
-// 25 position units/degree, one update per 20 ms.
-// 45 units/tick = 90 deg/s; 4 units/tick/tick = 400 deg/s^2.
-constexpr int16_t Scale = 25;
-constexpr int8_t Speed = 45, Accel = 4;
+// 50 position units/degree, one update per 20 ms.
+// 45 units/tick = exactly 45 deg/s; 8 units/tick/tick = 400 deg/s^2.
+constexpr int16_t Scale = 50;
+constexpr int8_t Speed = 45, Accel = 8;
 constexpr uint8_t PeriodMs = 20;
 static_assert(PanMin <= 90 && PanMax >= 90 && PanMax <= 180 &&
               TiltMin <= 90 && TiltMax >= 90 && TiltMax <= 180, "calibration includes center");

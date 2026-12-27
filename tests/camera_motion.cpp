@@ -54,6 +54,28 @@ int main() {
     assert(!m.update(now));
     settle(m, now);
     assert(m.pan.target == PanMax && m.tilt.target == TiltMin);
+    // Both axes' full-speed cruise advances exactly 45 degrees per second.
+    // The integer scale also retains the original acceleration of 400 deg/s^2.
+    static_assert(int32_t(Speed)*1000 == int32_t(45)*Scale*PeriodMs, "exact 45 deg/s");
+    static_assert(int32_t(Accel)*1000000 == int32_t(400)*Scale*PeriodMs*PeriodMs,
+                  "400 deg/s^2");
+    m.begin(90, now);
+    m.set(1, PanMax);
+    m.set(2, TiltMin);
+    for (int i=0; i<10; ++i) {
+        now += PeriodMs;
+        tick(m, now);
+    }
+    assert(m.pan.velocity == Speed && m.tilt.velocity == -Speed);
+    const int16_t panCruise = m.pan.position, tiltCruise = m.tilt.position;
+    for (int i=0; i<1000/PeriodMs; ++i) {
+        now += PeriodMs;
+        tick(m, now);
+        assert(m.pan.velocity == Speed && m.tilt.velocity == -Speed);
+    }
+    assert(m.pan.position - panCruise == 45*Scale);
+    assert(tiltCruise - m.tilt.position == 45*Scale);
+    settle(m, now);
     m.set(3, INT16_MAX);
     assert(m.pan.target == PanMax && m.tilt.target == TiltMax);
     m.set(3, INT16_MIN);
@@ -80,7 +102,7 @@ int main() {
     for (int a=PanMin; a<=PanMax; a+=3) {
         m.set(1,a);
         const int16_t old=m.pan.position;
-        for (int i=0;i<200;++i) {
+        for (int i=0;i<300;++i) {
             now += PeriodMs;
             tick(m, now);
             if (old<=a*Scale) assert(m.pan.position<=a*Scale);

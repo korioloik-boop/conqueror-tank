@@ -35,9 +35,11 @@ N5 targets and need no protocol change. Releasing input settles to and
 holds the most recent target, not a continuous velocity command. The UI
 position is the requested angle, not actual feedback from the SG90.
 
-`Speed` (45 by default) and `Accel` (4) are compile-time tunables: position
-is represented in 1/25-degree units and one tick is 20 ms. Defaults are
-90°/s and 400°/s² at the nominal tick rate. The scheduler interpolates
+`Speed` (45 by default) and `Accel` (8) are compile-time tunables: position
+is represented in 1/50-degree units and one tick is 20 ms. Defaults are
+exactly 45°/s maximum commanded speed on both axes and 400°/s² acceleration
+at the nominal tick rate. No runtime speed slider is introduced. A slower
+loop or smaller target increments may reduce actual commanded speed. The scheduler interpolates
 microsecond pulses from the estimated position, brakes before a stable
 target, and decelerates before reversing. A sudden retarget inside its
 braking distance may be passed temporarily while braking, but the
@@ -56,7 +58,8 @@ range. No motion is actuated by the development tests.
 `make test` runs the production fixed-point implementation with injected
 time: simultaneous updates, boundary and rollover handling, missing
 ticks, clamping, incremental/absolute input, randomized target changes,
-speed/acceleration invariants, target convergence and hold.
+speed/acceleration invariants, exact 45°/s steady cruise on both axes at
+20 ms ticks, target convergence and hold.
 `make build TARGET=uno` checks the real AVR compiler and memory usage.
 
 For CPU-level integration on Linux, also run
@@ -64,13 +67,14 @@ For CPU-level integration on Linux, also run
 `tools/test_uno_simavr.sh`). It observes the actual compiled UNO's two
 virtual camera servo pin pulse widths during synthetic serial commands.
 It checks both channels emitting/holding, intermediate movement,
-calibrated endpoint behavior, ignored invalid requests, and N106 nudges
-after N5. It runs in the existing optional Linux firmware CI job; automatic
+calibrated endpoint behavior, ignored invalid requests, N106 nudges
+after N5, and progress within the nominal rate ceiling. It runs in the existing optional Linux firmware CI job; automatic
 CI remains Windows-only. The simulator cannot verify servo torque, load,
 gear friction, supply stability or actual angle.
 
-With the pinned AVR toolchain and IR still enabled, baseline main used
-31,236 / 32,256 bytes flash and 1,305 / 2,048 static SRAM. The camera
-change used 31,404 bytes flash (+168) and 1,320 static SRAM (+15);
-this leaves 852 bytes of flash and 728 bytes for stack/heap at runtime.
-Static SRAM is not measurement of runtime memory usage.
+With the pinned AVR toolchain after IR removal and the manual motor
+ramp were merged, baseline main used 26,992 / 32,256 bytes flash and
+1,065 / 2,048 static SRAM. The camera change with the 45°/s setting
+uses 27,168 bytes flash (+176) and 1,080 static SRAM (+15); this leaves
+5,088 bytes flash and 968 bytes for stack/heap at runtime. Static SRAM
+is not measurement of runtime memory usage.

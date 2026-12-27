@@ -86,8 +86,21 @@ int main(int argc, char **argv) {
     run_ms(1000);
     check("legacy nudge uses last absolute target",near(pan,647) && near(tilt,1678));
     send("{\"H\":\"t\",\"N\":106,\"D1\":5}");
-    run_ms(2500);
+    // Nominal rate is a ceiling; existing loop work can delay ticks.
+    run_ms(5000);
     check("legacy center updates both",near(pan,1472) && near(tilt,1472));
+    // At nominal 45 degrees/s the pan advances at most 36 degrees
+    // (371 us of the Servo library pulse range) over 800 ms. Allow
+    // GPIO/tick jitter and slower updates from other main-loop work.
+    // Exact steady-cruise rate is asserted by the injected-clock host test.
+    send("{\"H\":\"t\",\"N\":5,\"D1\":1,\"D2\":180}");
+    run_ms(400);
+    unsigned cruising = pan.width;
+    run_ms(800);
+    printf("pan cruise pulse change: %d us in 800 ms\n", (int)pan.width - (int)cruising);
+    check("pan progress remains below nominal 45 degree/s ceiling",
+          pan.width > cruising + 20 && pan.width < cruising + 430 &&
+          near(tilt,1472));
     avr_terminate(a);
     return 0;
 }
