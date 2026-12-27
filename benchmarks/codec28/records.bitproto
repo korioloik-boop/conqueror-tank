@@ -1,0 +1,45 @@
+// Abstract flat data shapes for a standalone serialization experiment.
+// They are not a production protocol or executable control commands.
+proto records;
+
+message Header {
+  uint8 tag = 1;
+  uint8 kind = 2;
+}
+
+message Scalar {
+  uint8 tag = 1;
+  uint8 kind = 2;
+  uint8 a = 3;
+}
+
+message Pair {
+  uint8 tag = 1;
+  uint8 kind = 2;
+  uint8 a = 3;
+  int16 b = 4;
+}
+
+message Quad {
+  uint8 tag = 1;
+  uint8 kind = 2;
+  uint8 a = 3;
+  uint2 b = 4;
+  uint8 c = 5;
+  uint2 d = 6;
+}
+
+message Timed {
+  uint8 tag = 1;
+  uint8 kind = 2;
+  uint8 a = 3;
+  uint8 b = 4;
+  uint8 c = 5;
+  uint8 d = 6;
+  uint32 duration = 7;
+}
+
+message Reading {
+  uint8 tag = 1;
+  uint16 value = 2;
+}

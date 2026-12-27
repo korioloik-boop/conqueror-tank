@@ -1,0 +1,10 @@
+shape,json_or_legacy_B,bitproto_framed_B,fixed_framed_B,json_9600_ms,bp_9600_ms,fixed_9600_ms,json_38400_ms,bp_38400_ms,fixed_38400_ms
+"header, explicit tag",17,8,8,17.708,8.333,8.333,4.427,2.083,2.083
+"header, default tag (internal)",9,8,8,9.375,8.333,8.333,2.344,2.083,2.083
+scalar,23,9,9,23.958,9.375,9.375,5.990,2.344,2.344
+two numeric fields,31,11,11,32.292,11.458,11.458,8.073,2.865,2.865
+"four fields, two narrow",49,11,12,51.042,11.458,12.500,12.760,2.865,3.125
+four fields and 32-bit time,58,16,16,60.417,16.667,16.667,15.104,4.167,4.167
+numeric response,7,9,9,7.292,9.375,9.375,1.823,2.344,2.344
+tagged acknowledgement (estimate),6,7,7,6.250,7.292,7.292,1.562,1.823,1.823
+tagged boolean (estimate),8,8,8,8.333,8.333,8.333,2.083,2.083,2.083

@@ -1,0 +1,13 @@
+Loaded 1662 .text at address 0x0
+Loaded 10 .data
+shape,roundtrips,payload_mean_B,encode_mean_cycles,decode_mean_cycles,encode_peak_stack_B,decode_peak_stack_B,encode_extra_stack_B,decode_extra_stack_B
+0,2048,2.000,69.0,71.0,75,80,9,14
+1,2048,3.000,77.0,79.0,75,80,9,14
+2,2048,5.000,80.0,90.0,75,80,9,14
+3,2048,5.000,108.0,108.0,75,80,9,14
+4,2048,10.000,105.0,127.0,75,80,9,14
+5,2048,3.000,81.0,82.0,75,80,9,14
+heap_calls=0
+wire_digest=a80251cb
+linked_allocator_symbols=none
+host_avr_wire_digest=match

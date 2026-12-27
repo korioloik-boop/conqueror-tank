@@ -1,0 +1,4 @@
+codec,flash_B,static_sram_B,text_B,data_B,bss_B
+arduinojson,8430,334,8296,134,200
+bitproto,1672,42,1662,10,32
+fixed,1320,48,1304,16,32
