@@ -22,10 +22,11 @@ int main(){
   auto second=s.openWeb(7,b);assert(second&&second!=first);
   s.controlClosed(first);s.endStream(first);s.endHttp(first);assert(s.webFd(first)==Nobody&&s.webFd(second)==7);
   assert(!s.closingControl(8));
+  assert(!s.requestWebClose(first)&&s.webFd(second)==7);
   // HTTP/video do not renew control presence. Retry a queued close only for
   // its generation. No elapsed rollover error at the 32-bit millis boundary.
   clock.now=5000;assert(s.received(7));clock.now=10999;assert(!s.expiredJob(6000));
-  auto h=s.beginHttp(b);clock.now=11000;auto expired=s.expiredJob(6000);
+  auto h=s.beginHttp(b);clock.now=11000;assert(s.expireControl(6000)==second);auto expired=s.expiredJob(6000);
   assert(expired==second&&!s.expiredJob(6000)&&s.closingFd(expired)==7);
   s.retryJob(expired);assert(s.expiredJob(6000)==expired);
   auto closing=s.closingControl(7);s.controlClosed(closing);

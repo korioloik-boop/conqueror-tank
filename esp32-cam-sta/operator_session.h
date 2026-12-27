@@ -32,6 +32,7 @@ public:
     if(owner_!=Nobody)return false;
     begin(Legacy); return true;
   }
+  Token legacyToken(){Guard lock(mutex_);return owner_==Legacy&&!closing_?generation_:0;}
   Token beginHttp(const char* sid) {
     Guard lock(mutex_);
     if(!matches(sid) || http_==UINT16_MAX)return 0;
@@ -63,6 +64,20 @@ public:
   void controlClosed(Token t){
     Guard lock(mutex_);
     if(current(t)&&closing_){controlClosed_=true;releaseIfDrained();}
+  }
+  // Cross-task requests use the session token, never a descriptor sampled
+  // outside this lock (the same integer FD can belong to a newer session).
+  bool requestWebClose(Token t){
+    Guard lock(mutex_);
+    if(!current(t)||owner_<0||controlClosed_)return false;
+    closing_=true;return true;
+  }
+  // Mark the idle control closed independently of the network sender task.
+  // Its socket shutdown job is separately scheduled by the network worker.
+  Token expireControl(uint32_t ttl){
+    Guard lock(mutex_);
+    if(owner_<0||controlClosed_||closing_||uint32_t(clock_()-last_)<ttl)return 0;
+    closing_=true;return generation_;
   }
   // Only WS text activity renews the session, never HTTP or video. Reserve a
   // single generation-tagged shutdown job. Queue failure can be retried.

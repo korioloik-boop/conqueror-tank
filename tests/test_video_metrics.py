@@ -39,3 +39,8 @@ def test_real_diagnostic_json(tmp_path):
     assert busy["sta_reconnects"] == 1 and busy["sta_rssi_dbm"] == -57
     assert busy["http_stack_min_bytes"] == busy["stream_stack_min_bytes"] == 2345
     assert busy["send_hook_samples"] == busy["capture_hook_samples"] == 1
+
+    assert busy["network"]["rx_age_ms"] == 123 and busy["network"]["accept_age_ms"] == 345
+    assert busy["network"]["accepted"] == 2 and busy["network"]["rejected"] == 1
+    assert busy["network"]["depth"] == 2 and busy["network"]["high_water"] == 6
+    assert busy["network"]["dropped_full"] == 5

@@ -1,8 +1,16 @@
 #include "video_diag.h"
+#include "network_transport.h"
 #include <cassert>
 #include <iostream>
 Radio WiFi;
 TestSerial Serial;
+namespace network_transport {
+Snapshot snapshot(){
+  Snapshot s;s.rx_age_ms=123;s.accept_age_ms=345;s.rejected=1;s.accepted=2;s.rx=4;
+  s.depth=2;s.high_water=6;s.dropped_full=5;return s;
+}
+}
+
 static void print_snapshot() {
   httpd_req_t req; assert(video_diag::response(&req)==ESP_OK && req.ended);
   assert(req.type=="application/json" && req.cache=="no-store");

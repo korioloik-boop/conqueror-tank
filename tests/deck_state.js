@@ -182,3 +182,11 @@ WS.last.onopen();WS.last.close();
 assert.equal(run("wantsSession"),false,"an unconfirmed handshake cannot repeatedly attempt takeover");
 assert.equal(run("wsUp"),false);
 console.log("Unconfirmed handshake remains disconnected until explicit retry");
+
+// A fresh video image must not make an old control RX sample look live.
+run('wsUp=true; videoFresh=true; diagPrevious={network:{rx_age_ms:3000,accept_age_ms:321,reject_age_ms:-1,accepted:3,rejected:1,depth:2,high_water:4,sent:9,dropped_full:2,rx:11}};viewerSample()');
+assert.equal(element("diagLink").textContent,"Control stale");
+assert.match(element("diagMore").textContent,/Command acceptance 3 · rejected 1/);
+run('diagPrevious.network.rx_age_ms=100;viewerSample()');
+assert.equal(element("diagLink").textContent,"Control live");
+console.log("Independent control liveness and acceptance metrics rendered");

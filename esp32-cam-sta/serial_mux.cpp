@@ -1,25 +1,15 @@
 #include <Arduino.h>
-#include <WiFi.h>
 #include "config.h"
 #include "serial_mux.h"
-#include "httpd_servers.h"
+#include "network_transport.h"
 #include "pilot_lease.h"
 #include "cJSON.h"
 
-// Port 100 binds to the hotspot address only: the ELEGOO app keeps its
-// zero-auth contract, and the office LAN cannot reach this socket.
-static NetworkServer tcp(IPAddress(192, 168, 4, 1), TCP_CMD_PORT);
-static NetworkClient cmd_client;
-static String rx_uno, rx_tcp;
+static String rx_uno;
+static uint32_t rx_generation=0;
 static SemaphoreHandle_t tx_mux;
 static PilotLease pilot;
-static constexpr int tcp_source = -2;
 static bool stopPending = true;
-static bool legacy_owned=false;
-// Stock heartbeat contract with the app
-static unsigned long hb_sent_at = 0;
-static uint8_t hb_missed = 0;
-static bool hb_answered = true;
 
 // All writes and lease decisions serialize under tx_mux; never block waiting
 // for UART capacity. STOP is retried and the UNO independently expires motion.
@@ -92,69 +82,18 @@ void serial_mux_init() {
   tx_mux = xSemaphoreCreateMutex();
   if (!tx_mux) { ESP.restart(); return; }
   Serial2.begin(UNO_BAUD, SERIAL_8N1, UNO_RX_PIN, UNO_TX_PIN);
-  rx_uno.reserve(200); rx_tcp.reserve(200);
-  tcp.begin();
-  tcp.setNoDelay(true);
+  rx_uno.reserve(200);
 }
 
 void serial_mux_pump() {
-  // Legacy TCP and cockpit WS share the same exclusion gate. Close rejected
-  // connections rather than queueing an implicit takeover.
-  if(legacy_owned && !cmd_client.connected()){
-    cmd_client.stop();serial_mux_client_closed(tcp_source);operator_legacy_release();legacy_owned=false;
-  }
-  NetworkClient nc=tcp.accept();
-  if(nc){
-    IPAddress rip=nc.remoteIP();
-    if(legacy_owned || rip[0]!=192 || rip[1]!=168 || rip[2]!=4 || !operator_legacy_claim())nc.stop();
-    else{
-      cmd_client=nc;legacy_owned=true;rx_tcp="";
-      hb_missed=0;hb_answered=true;hb_sent_at=millis();
-      Serial.println("[cmd client connected]");
-    }
-  }
-
-  // Client bytes -> blobs (stock framing: reset on '{', strip spaces)
-  for (int i=0; i<128 && cmd_client && cmd_client.connected() && cmd_client.available(); ++i) {
-    char ch = cmd_client.read();
-    if (ch == '{') rx_tcp = "{";
-    else if (ch != ' ' && rx_tcp.length() && rx_tcp.length() < 200) rx_tcp += ch;
-    if (ch == '}' && rx_tcp.length() > 1) {
-      if (rx_tcp == "{Heartbeat}") {
-        hb_answered = true; hb_missed = 0;
-        serial_mux_client_input("{\"N\":121}", tcp_source);
-      } else {
-        serial_mux_client_input(rx_tcp.c_str(), tcp_source);
-      }
-      rx_tcp = "";
-    }
-  }
-
-  // Stock heartbeat send + station-count watchdog
-  if (cmd_client && cmd_client.connected()) {
-    if (millis() - hb_sent_at > 1000) {
-      cmd_client.print("{Heartbeat}");
-      if (hb_answered) { hb_answered = false; hb_missed = 0; }
-      else if (++hb_missed > 3) { cmd_client.stop(); }
-      hb_sent_at = millis();
-    }
-    if (WiFi.softAPgetStationNum() == 0) cmd_client.stop();
-  }
-
-  if(legacy_owned && !cmd_client.connected()){
-    cmd_client.stop();serial_mux_client_closed(tcp_source);operator_legacy_release();legacy_owned=false;
-  }
-  const bool now_connected=legacy_owned;
-
-  // UNO bytes -> blobs -> sole controller (legacy app OR cockpit) and USB log
+  // UART framing and control intake never perform a socket write. The bounded
+  // network worker owns delivery, with no per-reply Serial USB logging.
   for (int i=0; i<128 && Serial2.available(); ++i) {
     char ch = Serial2.read();
-    if (ch == '{') rx_uno = "{";
+    if (ch == '{') {rx_uno = "{";rx_generation=network_transport::generation();}
     else if (rx_uno.length() && rx_uno.length() < 200) rx_uno += ch;
     if (ch == '}' && rx_uno.length() > 1) {
-      if (now_connected) cmd_client.print(rx_uno);
-      ws_broadcast(rx_uno.c_str(), rx_uno.length());
-      Serial.print(rx_uno);
+      network_transport::publishFor(rx_generation,rx_uno.c_str(),rx_uno.length());
       rx_uno = "";
     }
   }

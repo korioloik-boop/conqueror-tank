@@ -145,7 +145,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
     <dl><dt>Capture</dt><dd class="fps" id="captureFps">—</dd><dt>Send</dt><dd class="fps" id="sendFps">—</dd>
       <dt>Receive</dt><dd class="fps" id="rxFps">—</dd><dt>Display*</dt><dd class="fps" id="displayFps">—</dd>
       <dt>ESP frame age p95</dt><dd id="frameAge">—</dd><dt>Heap / PSRAM</dt><dd id="memory">—</dd>
-      <dt>STA RSSI</dt><dd id="rssi">—</dd><dt>Video link</dt><dd id="diagLink">Waiting</dd></dl>
+      <dt>STA RSSI</dt><dd id="rssi">—</dd><dt>Control link</dt><dd id="diagLink">Waiting</dd></dl>
     <details id="diagDetail"><summary>Viewer counts and memory detail</summary><pre id="diagMore"></pre></details>
   </aside>
   <div class="overlay" id="mouseState">Mouse camera: OFF<small>Fullscreen + click video to enable</small></div>
@@ -307,15 +307,22 @@ function viewerSample() {
     metricText("rxFps",((vd.rx-old.rx)*1000/(t-old.t)).toFixed(1)+" fps");
     metricText("displayFps",document.hidden?"—":((vd.presented-old.presented)*1000/(t-old.t)).toFixed(1)+" fps");
   }
-  metricText("diagLink",diagPrevious?.simulated?"Mock stream":wsUp && videoFresh?"Live":"Not ready");
-  const d=diagPrevious;
+  const d=diagPrevious,n=d?.network;
+  const age=x=>Number.isFinite(x)&&x>=0?x+" ms":"—";
+  metricText("diagLink",d?.simulated?"Mock stream":!wsUp?"Control down":
+    n?.rx_age_ms>=0?(n.rx_age_ms<2500?"Control live":"Control stale"):"WS up · RX unknown");
   metricText("diagMore", `RX ${vd.rx} · decoded ${vd.decoded} · display opportunities ${vd.presented}
 Busy drops ${vd.busy} · invalid ${vd.invalid} · decode errors ${vd.errors}
 RX→render age bins: ${vd.ages.join("/")}
 `+(d?`Capture errors ${d.capture_fail} · send errors ${d.send_fail}
 Internal min / largest ${memoryLabel(d.internal?.min_free_bytes)} / ${memoryLabel(d.internal?.largest_free_bytes)}
 PSRAM min / largest ${memoryLabel(d.psram?.min_free_bytes)} / ${memoryLabel(d.psram?.largest_free_bytes)}
-STA reconnects ${d.sta_reconnects} · reset reason ${d.reset_reason}`:"Device telemetry unavailable or waiting."));
+STA reconnects ${d.sta_reconnects} · reset reason ${d.reset_reason}`:"Device telemetry unavailable or waiting.")+
+    (n?`\nControl RX age ${age(n.rx_age_ms)} · accepted age ${age(n.accept_age_ms)} · rejected age ${age(n.reject_age_ms)}
+Command acceptance ${n.accepted} · rejected ${n.rejected} · text RX ${n.rx}
+Outbound queue ${n.depth} · high water ${n.high_water} · sent ${n.sent}
+Dropped full ${n.dropped_full} · closed ${n.dropped_closed} · would-block ${n.would_block}
+Send errors ${n.failed} · status overflow ${n.status_full} · post failures ${n.post_fail}\nNetwork worker stack min ${n.worker_stack_min_bytes||"—"} B`:""));
 }
 async function updateDiagnostics(epoch) {
   if(!diagEnabled || epoch!==diagEpoch) return;
