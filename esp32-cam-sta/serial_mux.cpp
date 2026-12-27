@@ -19,15 +19,7 @@ static cd::Frame stop_frame(uint8_t opcode=100) {
   f.assign(cd::Kind::Stop,opcode,payload,sizeof(payload)-1);
   return f;
 }
-static constexpr char driveNeutralBytes[]="{\"N\":122,\"D1\":0,\"D2\":0}";
-static constexpr char cameraNeutralBytes[]="{\"N\":123,\"D1\":0,\"D2\":0}";
-static cd::Frame drive_neutral_frame() {
-  cd::Frame f;f.assign(cd::Kind::DriveNeutral,manual_motion_wire::Opcode,driveNeutralBytes,sizeof(driveNeutralBytes)-1);return f;
-}
-static cd::Frame camera_neutral_frame() {
-  cd::Frame f;f.assign(cd::Kind::CameraNeutral,camera_intent_wire::Opcode,cameraNeutralBytes,sizeof(cameraNeutralBytes)-1);return f;
-}
-static cd::State dispatcher(stop_frame(),drive_neutral_frame(),camera_neutral_frame());
+static cd::State dispatcher(stop_frame());
 static_assert(DEADMAN_MS==cd::LeaseMs,"keep dispatcher lease in sync with config");
 
 static bool number_in(cJSON *obj, const char *key, int lo, int hi) {
@@ -108,8 +100,8 @@ static cd::Frame parse_frame(const char *blob) {
   // Legacy neutral remains global STOP; the two manual streams have
   // separate canonical domain-only neutral frames.
   if(priority_stop)return stop_frame(uint8_t(n));
-  if(kind==cd::Kind::DriveNeutral)return drive_neutral_frame();
-  if(kind==cd::Kind::CameraNeutral)return camera_neutral_frame();
+  if(kind==cd::Kind::DriveNeutral)return cd::driveNeutralFrame();
+  if(kind==cd::Kind::CameraNeutral)return cd::cameraNeutralFrame();
   if(kind!=cd::Kind::Invalid)f.assign(kind,uint8_t(n),blob,len);
   return f;
 }
@@ -120,7 +112,7 @@ static cd::Frame parse_frame(const char *blob) {
 static uint32_t tx_at=0, tx_span=0;
 static bool uart_write(const cd::Frame& f,bool urgent,uint32_t now) {
   if(!urgent && uint32_t(now-tx_at)<tx_span)return false;
-  const int reserve=urgent?0:int(sizeof(cameraNeutralBytes)-1);
+  const int reserve=urgent?0:int(sizeof(cd::CameraNeutralBytes)-1);
   if(Serial2.availableForWrite()<int(f.len)+reserve)return false;
   const uint32_t elapsed=uint32_t(now-tx_at);
   const uint32_t remaining=elapsed<tx_span?tx_span-elapsed:0;

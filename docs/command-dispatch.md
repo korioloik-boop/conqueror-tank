@@ -50,7 +50,9 @@ a notice for an old connection cannot be relabelled for its replacement.
   STOP (drive-only neutral for N122, classic global STOP for legacy modes).
   The ESP32 drive lease remains 1600 ms. N123 pending work expires after
   300 ms and its independent intent lease after 500 ms; camera expiry schedules
-  camera-only neutral. Neither stream nor ordinary traffic renews the other.
+  camera-only neutral. A directional neutral or expired directional lease
+  removes pending direction, not a separately accepted finite N5/N106.
+  Neither stream nor ordinary traffic renews the other.
   The UNO has independent fallback leases; actual stopping latency is not measured.
 - A dedicated UART-only FreeRTOS writer task (5 ms nominal tick, 4096-byte
   task stack) owns all writes. It uses complete-frame capacity checks and

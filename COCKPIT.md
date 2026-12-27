@@ -79,6 +79,8 @@ servo and motor trajectories, with no additional software inertia.
   Re-arming requires both stick pairs to return inside their radial dead zone
   (including combined diagonal displacement), other axes and every button
   neutral. Stale pad look snapshots are discarded at the neutral gate.
+  An exceptional direction outcome requires only the camera stick to
+  re-arm; drive release and STOP remain available.
 
 All focus, profile, pointer capture, session loss and STOP handling clears
 pending input as before. A 150 ms rate limit applies to intermediate keyboard
@@ -131,6 +133,8 @@ steering request after its source is released.
   no more often than 150 ms, without a catch-up burst; key edges and cap
   changes retain immediate submission. A busy browser can delay an intermediate
   update; the elapsed-time calculation never creates a sequence of late targets.
+  A pending turn last updated 1500 ms or more ago is stale: stop and
+  require fresh key input instead of sending a new body demand.
 - With W/S held, full A/D deflection is limited to the old 3:1 forward/turn
   body-vector ratio (approximately 2:1 outer/inner track target), with the
   same selected radial cap. A/D alone requests a pivot with its magnitude

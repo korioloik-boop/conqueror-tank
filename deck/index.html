@@ -425,7 +425,7 @@ async function loadStream() {
 const vidReload = document.getElementById("vidreload");
 if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
-let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true;
+let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true,padCameraNeedsNeutral=true;
 let cameraIntent={pan:0,tilt:0};
 const cameraActive=()=>!!(cameraIntent.pan||cameraIntent.tilt);
 let driveTicket=0,cameraTicket=0;
@@ -535,7 +535,7 @@ function dispatchStatus(data) {
   if(camera){
     // Direction can outlive a rejected renewal. Stop only that stream; on
     // an unconfirmed neutral, revoke the whole admitted session instead.
-    if(n===123)padNeedsNeutral=true;
+    if(n===123)padCameraNeedsNeutral=true; // camera-only re-arm must not mask drive release/STOP
     if(n===123 && m.dispatch!=="cancelled"){
       if(cameraActive())releaseCamera();else closeUnconfirmedStop();
     }else if(cameraActive())releaseCamera();
@@ -576,7 +576,7 @@ function beginPilot(o) {
 function resetIntent() {
   pilotIntent = false;
   cameraIntent={pan:0,tilt:0};
-  padNeedsNeutral = true;
+  padNeedsNeutral = padCameraNeedsNeutral = true;
   clearKeyboardDrive(); clearCameraInput(); releaseMouse(); drawTarget();
   motionState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
@@ -826,7 +826,7 @@ function readCameraSnapshot(now) {
     // collected mouse deltas are consumed here, never by the drive mapper.
     if(!pan && now<mp.until)pan=mp.dir;
     if(!tilt && now<mt.until)tilt=mt.dir;
-  } else if(profile==="gamepad" && !padNeedsNeutral) {
+  } else if(profile==="gamepad" && !padNeedsNeutral && !padCameraNeedsNeutral) {
     const look=inputSources.gamepad;
     if(now-look.sampledAt<300){
       pan=look.pan;tilt=look.tilt;
@@ -878,6 +878,9 @@ function readKeyboardSnapshot(){
 // axis. The UNO remains the only physical motor ramp.
 const KEYBOARD_TURN_RISE_MS=300, KEYBOARD_TURN_START=0.1;
 const KEYBOARD_TURN_SEND_MS=150;
+// A late steering update is a new motion command, not a keepalive. Never
+// generate one from a paused UI after the earliest upstream lease may expire.
+const KEYBOARD_TURN_STALE_MS=1500;
 function clearKeyboardDrive(){
   const keyboard=inputSources.keyboard;
   keyboard.driveKeys.clear();
@@ -907,6 +910,9 @@ function updateKeyboardMotion(now=performance.now()){
   if(!canPilot()||editable(document.activeElement)){cancelKeyboardInput();return;}
   if(!selectedCap){clearKeyboardDrive();releaseDrive();return;}
   const sample=readKeyboardSnapshot(),state=inputSources.keyboard.turn;
+  if(state.sign&&!state.settled&&now-state.lastUpdate>=KEYBOARD_TURN_STALE_MS){
+    halt(true);return;
+  }
   const sign=keyboardTurnSign(sample);
   if(sign!==state.sign){state.sign=sign;state.since=now;}
   const elapsed=Math.max(0,now-state.since);
@@ -927,7 +933,10 @@ function keyboardTurnTick(){
   if(profile!=="keyboard"||!keyboard.driveKeys.size)return;
   if(!canPilot()||editable(document.activeElement)){cancelKeyboardInput();return;}
   const now=performance.now();
-  if(!state.sign||state.settled||now-state.lastUpdate<KEYBOARD_TURN_SEND_MS)return;
+  if(!state.sign||state.settled)return;
+  const age=now-state.lastUpdate;
+  if(age>=KEYBOARD_TURN_STALE_MS){halt(true);return;}
+  if(age<KEYBOARD_TURN_SEND_MS)return;
   updateKeyboardMotion(now); // one latest target, never a burst of catch-up steps
 }
 // Sample cheaply while steering is held; ordinary updates use the existing
@@ -1152,15 +1161,17 @@ function gpPoll() {
     if(profile==="gamepad" && (pilotIntent||cameraActive()))halt();
     padNeedsNeutral=true;clearPadCamera();requestAnimationFrame(gpPoll);return;
   }
-  if(padNeedsNeutral){
-    clearPadCamera();
-    if(neutralPad(gp)){padNeedsNeutral=false;GP.prev=[];}
-    requestAnimationFrame(gpPoll);return;
-  }
   const edge=i=>pressed(gp,i)&&!GP.prev[i];
   const stop=edge(3)||edge(1)||edge(9),center=edge(2),shot=edge(0);
   GP.prev=gp.buttons.slice();
+  // STOP is always actionable for the connected controller, including
+  // while either re-arm gate is waiting for neutral controls.
   if(stop){halt(true);requestAnimationFrame(gpPoll);return;}
+  if(padNeedsNeutral){
+    clearPadCamera();
+    if(neutralPad(gp)){padNeedsNeutral=padCameraNeedsNeutral=false;GP.prev=[];}
+    requestAnimationFrame(gpPoll);return;
+  }
   if(center){centerCamera();requestAnimationFrame(gpPoll);return;}
   if(shot)snap();
   const move=radialStick(gp.axes[0],gp.axes[1]);
@@ -1168,7 +1179,13 @@ function gpPoll() {
   // even a turn too small to change integer demand cannot opt into G.
   const assist=gyroAssistEnabled && move.x===0 && move.strength>0;
   sendMotion(...driveDemand(move),true,assist);
-  const look=stickLook(gp.axes[2],gp.axes[3]);
+  let look=stickLook(gp.axes[2],gp.axes[3]);
+  if(padCameraNeedsNeutral){
+    // After an exceptional direction outcome, wait only for the right
+    // stick to return to center; drive and STOP stay responsive.
+    if(!look.pan&&!look.tilt)padCameraNeedsNeutral=false;
+    else look={pan:0,tilt:0};
+  }
   Object.assign(inputSources.gamepad,look,{sampledAt:performance.now()});
   if(!look.pan&&!look.tilt&&cameraActive())releaseCamera();
   requestAnimationFrame(gpPoll);

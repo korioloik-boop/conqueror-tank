@@ -245,16 +245,26 @@ def _command(data):
         return None
     try:
         obj = json.loads(data)
-        return obj if isinstance(obj, dict) and type(obj.get("N")) is int else None
+        if not isinstance(obj, dict):
+            return None
+        opcode = obj.get("N")
+        # New intent opcodes use JSON whole-valued numbers, like cJSON.
+        if type(opcode) is float and opcode in (122, 123):
+            obj["N"] = int(opcode)
+        return obj if type(obj.get("N")) is int else None
     except (ValueError, TypeError):
         return None
 
+def _whole_number(value, lo, hi):
+    return type(value) in (int, float) and lo <= value <= hi and value == int(value)
+
+
 def _valid_arcade(obj):
-    return all(type(obj.get(k)) is int and -1000 <= obj[k] <= 1000 for k in ("D1", "D2"))
+    return all(_whole_number(obj.get(k), -1000, 1000) for k in ("D1", "D2"))
 
 
 def _valid_camera_intent(obj):
-    return all(type(obj.get(k)) is int and -1 <= obj[k] <= 1 for k in ("D1", "D2"))
+    return all(_whole_number(obj.get(k), -1, 1) for k in ("D1", "D2"))
 
 
 def _motion_stop(obj):

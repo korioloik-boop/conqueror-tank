@@ -44,6 +44,10 @@ gyro assistance:
 | D1 | Canonical signed integer forward/reverse demand -1000..1000, positive forward |
 | D2 | Canonical signed integer right-turn demand -1000..1000, positive turns the nose right |
 | G | Optional integer 1, only for explicit straight intent; omitted/0/other value is off |
+
+D1/D2 are whole-valued JSON numbers: integer-valued decimal and exponent forms
+(e.g. `500.0` or `5e2`) carry the same demand. Fractions, booleans and strings
+are rejected; ESP checks their exact numeric bounds before UART handoff.
 | H | Existing optional reply tag; normal accepted move returns the existing tagged `_ok` |
 
 Both components are robot-relative signed permille; their vector magnitude

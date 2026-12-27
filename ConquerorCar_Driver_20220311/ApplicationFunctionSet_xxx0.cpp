@@ -18,6 +18,7 @@
 #include "LightingState.h"
 #include "ManualDriveRamp.h"
 #include "ManualMotionIntent.h"
+#include "ManualWireNumber.h"
 #include "HeadingAssist.h"
 #include "PeripheralSchedule.h"
 
@@ -1721,9 +1722,10 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
       break;
       case 122: // Explicit manual forward/turn intent; no velocity units.
       {
-        const bool typed = doc["D1"].is<int>() && doc["D2"].is<int>();
-        const int f = doc["D1"].as<int>(), t = doc["D2"].as<int>();
-        if (!typed || !manual_motion::valid(f, t) || manual_motion::neutral(f, t)) {
+        int16_t f = 0, t = 0;
+        const bool typed = manual_wire::readBoundedInt(doc["D1"], -manual_motion::Scale, manual_motion::Scale, f) &&
+                           manual_wire::readBoundedInt(doc["D2"], -manual_motion::Scale, manual_motion::Scale, t);
+        if (!typed || manual_motion::neutral(f, t)) {
           // Direct UART neutral follows the same immediate STOP path as N120.
           remoteLease.clear();
           Application_ConquerorCarxxx0.Motion_Control = stop_it;
@@ -1745,12 +1747,14 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
       }
       break;
       case 123: // Manual camera direction, independent of drive/motor lease.
-        if (doc["D1"].is<int>() && doc["D2"].is<int>() &&
-            doc["D1"].as<int>() >= -1 && doc["D1"].as<int>() <= 1 &&
-            doc["D2"].as<int>() >= -1 && doc["D2"].as<int>() <= 1)
-          AppServo.DeviceDriverSet_Servo_manual(doc["D1"].as<int>(), doc["D2"].as<int>());
+      {
+        int16_t p = 0, t = 0;
+        if (manual_wire::readBoundedInt(doc["D1"], -1, 1, p) &&
+            manual_wire::readBoundedInt(doc["D2"], -1, 1, t))
+          AppServo.DeviceDriverSet_Servo_manual(p, t);
         // No per-renewal UART reply: existing N5 retains its tagged response.
         break;
+      }
       case 100:                                                                            /*<Command：N 100> */
         remoteLease.clear();
         setMotor(direction_just, 0, direction_just, 0, control_disable);

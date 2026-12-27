@@ -68,7 +68,8 @@ The browser now sends one compact signed two-axis request on its existing
 | D1 | pan direction −1 / 0 / +1 (right / hold / left) |
 | D2 | tilt direction −1 / 0 / +1 (up / hold / down) |
 
-Both values must be integers in −1..+1. No magnitude, target angle, PID,
+Both values must be whole-valued JSON numbers in −1..+1
+(`1`, `1.0` and `1e0` denote the same integer; fractions, booleans and strings are rejected). No magnitude, target angle, PID,
 velocity unit or automatic behavior is sent. UNO advances each requested
 axis toward its own calibrated limit with the **same** 45°/s ceiling and
 400°/s² acceleration at nominal 20 ms updates. A zero axis selects its
@@ -110,6 +111,9 @@ and wire service are not measured stop latency.
   as previously requested. A failed neutral submission closes the session.
 - On normal input expiry the separate local lease brakes both camera axes.
   A fresh held-pad session requires neutral re-arm; no stale samples replay.
+  A camera-only direction failure gates only the right stick. Drive release
+  and STOP stay responsive. An already accepted absolute N5/N106 is not
+  cancelled by an older directional lease or directional neutral.
 - The 95-byte frame bound, 9600 8N1 UART and eight-frame ordinary inbox stay
   unchanged. Two reserved latest neutral slots prevent normal release from
   being blocked by unrelated commands. N123 needs no per-renewal UNO reply;

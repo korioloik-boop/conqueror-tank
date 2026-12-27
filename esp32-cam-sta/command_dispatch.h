@@ -61,6 +61,16 @@ struct Frame {
     return true;
   }
 };
+// Shared canonical domain release frames for both the production adapter
+// and earlier host-diagnostic callers of the single-argument constructor.
+constexpr char DriveNeutralBytes[]="{\"N\":122,\"D1\":0,\"D2\":0}";
+constexpr char CameraNeutralBytes[]="{\"N\":123,\"D1\":0,\"D2\":0}";
+inline Frame driveNeutralFrame() {
+  Frame f;f.assign(Kind::DriveNeutral,122,DriveNeutralBytes,sizeof(DriveNeutralBytes)-1);return f;
+}
+inline Frame cameraNeutralFrame() {
+  Frame f;f.assign(Kind::CameraNeutral,123,CameraNeutralBytes,sizeof(CameraNeutralBytes)-1);return f;
+}
 struct Notice {
   uint32_t ticket = 0, generation = 0;
   uint8_t opcode = 0;
@@ -78,6 +88,8 @@ struct Metrics {
 
 class State {
 public:
+  explicit State(const Frame& internalStopFrame) :
+    State(internalStopFrame,driveNeutralFrame(),cameraNeutralFrame()) {}
   State(const Frame& internalStopFrame,const Frame& driveNeutralFrame,const Frame& cameraNeutralFrame) :
     internal_stop_(internalStopFrame),internal_drive_neutral_(driveNeutralFrame),
     internal_camera_neutral_(cameraNeutralFrame) {
@@ -119,7 +131,7 @@ public:
       return admitNeutral(f,now,drive_neutral_,drive_neutral_pending_);
     }
     if (f.kind==Kind::CameraNeutral) {
-      cancelCameraPending(); camera_intent_=false;
+      cancelCameraDirectionPending(); camera_intent_=false;
       return admitNeutral(f,now,camera_neutral_,camera_neutral_pending_);
     }
     if (f.kind==Kind::Keepalive) {
@@ -295,9 +307,11 @@ private:
     }
     if(keep_pending_){finish(keep_,Outcome::Cancelled);keep_pending_=false;}
   }
-  void cancelCameraPending() {
+  void cancelCameraDirectionPending() {
+    // A hold/expired directional lease must not erase a fresh, finite
+    // explicit N5 or N106 already accepted in the same camera domain.
     for(uint8_t i=0;i<count_;) {
-      if(!camera(queue_[i].kind)){++i;continue;}
+      if(queue_[i].kind!=Kind::CameraLatest){++i;continue;}
       finish(queue_[i],Outcome::Cancelled);erase(i);
     }
   }
@@ -323,7 +337,7 @@ private:
     if(!drive_neutral_pending_){drive_neutral_=internal_drive_neutral_;drive_neutral_pending_=true;++m_.stop_requests;}
   }
   void revokeCamera() {
-    cancelCameraPending();camera_intent_=false;
+    cancelCameraDirectionPending();camera_intent_=false;
     if(!camera_neutral_pending_){camera_neutral_=internal_camera_neutral_;camera_neutral_pending_=true;++m_.stop_requests;}
   }
   void age(uint32_t now) {

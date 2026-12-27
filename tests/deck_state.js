@@ -437,7 +437,7 @@ assert.equal(run("panKnown"),false);
 assert.equal(run("pilotIntent"),true);
 run('sendCameraIntent(1,0)');look(1,0);outcome("accepted",123,43);
 outcome("expired",123,43);look(0,0);assert(run('pilotIntent')&&!run('cameraActive()'));
-assert(run('padNeedsNeutral'));
+assert(run('padCameraNeedsNeutral'));
 outcome("busy",122);
 assert.equal(last().N,100);
 assert.equal(run("pilotIntent"),false);
@@ -480,3 +480,48 @@ assert.match(element("diagMore").textContent,/Command acceptance 3 · rejected 1
 run('diagPrevious.network.rx_age_ms=100;viewerSample()');
 assert.equal(element("diagLink").textContent,"Control live");
 console.log("Independent control liveness and acceptance metrics rendered");
+
+// Isolated review regressions: simulated browser inputs and protocol messages;
+// no actual device, transport or hardware involved.
+function reviewCheck(name, check) {
+  try {
+    run('halt();selectProfile("keyboard");videoState(true,"LIVE")');
+    check();
+    console.log("Review regression: "+name+" passed");
+  } catch(e) {
+    console.error("Review regression: "+name+" FAILED: "+e.message);
+    process.exitCode=1;
+  }
+}
+reviewCheck("camera status preserves drive release and STOP",()=>{
+  run('selectProfile("gamepad")');
+  pads=[gp];gp.axes=[0,0,0,0];gp.buttons.forEach(b=>b.pressed=false);poll();
+  gp.axes=[0,-.8,0,-.8];poll();tick(150);look(0,-1);
+  outcome("accepted",123,100);outcome("expired",123,100);look(0,0);
+  assert(run('pilotIntent'));
+  // The held right stick is not allowed to restart the camera, but the
+  // ordinary left-stick release and STOP button must remain usable.
+  gp.axes=[0,0,0,-.8];poll();driveNeutral();
+  assert(!run('pilotIntent'));expectNoSend(()=>tick(150));
+  gp.axes=[0,-.8,0,-.8];poll();assert.equal(last().N,122);
+  // Center only the camera stick; the held drive command remains valid.
+  gp.axes=[0,-.8,0,0];poll();gp.axes=[0,-.8,0,-.8];poll();tick(150);look(0,-1);
+  gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
+  gp.buttons[3].pressed=false;poll();
+  // A second STOP edge works even during global neutral gate.
+  gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
+  gp.buttons[3].pressed=false;
+});
+reviewCheck("delayed steering timer cannot resume a stale pilot",()=>{
+  key("d","KeyD");assert.equal(last().N,122);
+  const old=sent.length;turnTick(2000);
+  assert(!sent.slice(old).map(JSON.parse).some(x=>x.N===122 && (x.D1||x.D2)),
+         "stale virtual steering issued a fresh nonzero body command");
+  assert(!run('pilotIntent'));assert.equal(run('inputSources.keyboard.driveKeys.size'),0);
+  expectNoSend(()=>key("d","KeyD",false,true));key("d","KeyD",true);
+  key("d","KeyD");assert.equal(last().N,122);
+  // An ordinary key edge may be delivered before the delayed timer.
+  now+=2000;key("w","KeyW");assert.equal(last().N,100);
+  assert.equal(run("inputSources.keyboard.driveKeys.size"),0);
+  key("d","KeyD",true);key("w","KeyW",true);
+});

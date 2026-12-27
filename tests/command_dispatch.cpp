@@ -230,4 +230,28 @@ static void camera_lease_independence() {
   submit(s,lookB(),1660);submit(s,cameraNeutral(),1661);pump(s,w,1662);
   assert(w.sent.back().kind==Kind::CameraNeutral && !s.metrics().pending);
 }
-int main() { camera_and_drive_domains(); camera_lease_independence(); normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); body_intent_is_latest_target(); }
+static void camera_absolute_survives_old_direction_lease() {
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
+  submit(s,lookA(),1);pump(s,w,2);
+  // A fresh explicit absolute target, pending at the previous direction's
+  // lease boundary, must survive expiry of that direction.
+  submit(s,both(),480);pump(s,w,501);
+  assert(w.sent.back().kind==Kind::CameraNeutral);
+  pump(s,w,502);
+  assert(w.sent.back().kind==Kind::Both);
+  submit(s,pan(),503);submit(s,cameraNeutral(),504);
+  pump(s,w,505);assert(w.sent.back().kind==Kind::CameraNeutral);
+  pump(s,w,506);assert(w.sent.back().kind==Kind::Pan);
+}
+static void single_argument_diagnostics_compatibility() {
+  State s(stop());Writer w;boot(s,w);
+  submit(s,bodyDrive(),1);pump(s,w,2);
+  submit(s,lookA(),3);pump(s,w,4);
+  pump(s,w,503);
+  assert(w.sent.back().kind==Kind::CameraNeutral);
+  assert(!strcmp(w.sent.back().bytes,cameraNeutral().bytes));
+  pump(s,w,1601);
+  assert(w.sent.back().kind==Kind::DriveNeutral);
+  assert(!strcmp(w.sent.back().bytes,driveNeutral().bytes));
+}
+int main() { single_argument_diagnostics_compatibility(); camera_absolute_survives_old_direction_lease(); camera_and_drive_domains(); camera_lease_independence(); normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); body_intent_is_latest_target(); }
