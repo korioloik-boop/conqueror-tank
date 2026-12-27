@@ -48,7 +48,7 @@ this from existing sketches, use Arduino CLI's `ARDUINO_DIRECTORIES_DATA` and
 
 ## Build a local ESP image
 
-A dummy ESP build uses an isolated copy with placeholder settings and **cannot be uploaded**
+A dummy ESP build uses an isolated copy with disposable random test settings and **cannot be uploaded**
 through this workflow. For a real local build, create the ignored `esp32-cam-sta/secrets.h`
 from the example only if it does not exist. Set a private hotspot password (8–63
 bytes) and a separate random access token (16–63 bytes). Leave both station

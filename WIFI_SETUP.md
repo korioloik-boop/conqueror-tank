@@ -1,6 +1,6 @@
 # Configure the robot's Wi-Fi from a phone
 
-A router is optional. Before the first flash, set a **private** hotspot name/password and a separate random `ACCESS_TOKEN` in your local `secrets.h`. Keep both in your password manager. Leave `STA_SSID` and `STA_PASS` empty to start in hotspot-only mode. See [build instructions](BUILD.md). The example and compile-only images intentionally have no working credentials.
+A router is optional. Before the first flash, set a **private** hotspot name/password and a separate random `ACCESS_TOKEN` in your local `secrets.h`. Keep both in your password manager. Leave `STA_SSID` and `STA_PASS` empty to start in hotspot-only mode. See [build instructions](BUILD.md). The example intentionally has no working credentials. Compile-only builds use disposable random credentials to exercise real code paths; the workflow refuses to upload these images.
 
 1. Park the robot and join its hotspot from your phone. Tell the phone to **stay connected without Internet**.
 2. Open **http://192.168.4.1/wifi/** directly (not the router's IP and not the proxy). In the browser's sign-in prompt enter username **admin** and the flashed access token as the password. The hotspot password alone does not grant setup access. Never put the token in the URL.

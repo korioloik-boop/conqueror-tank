@@ -1,7 +1,10 @@
 #include <Arduino.h>
 #include "lwip/sockets.h"
 #include "mbedtls/base64.h"
+// Pinned core 3.2.1 ships this C header without its own C++ linkage guard.
+extern "C" {
 #include "mbedtls/constant_time.h"
+}
 #include "cJSON.h"
 #include "wifi_setup_http.h"
 #include "wifi_form.h"
