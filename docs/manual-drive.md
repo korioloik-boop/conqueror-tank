@@ -29,11 +29,20 @@ own movement logic and were not tuned or extended in this change.
 
 ## Verified without hardware
 
-Pinned AVR build: 31,236 -> 32,026 bytes flash (+790 bytes, 230 bytes spare with
-the old IR library present); 1,305 -> 1,319 bytes static SRAM (+14 bytes, 729
-bytes remaining for stack/heap). Neither figure is a runtime measurement.
-This PR does not remove IR or modify JSON. Integration with other features
-requires repeating the size checks against the merged source.
+Pinned AVR build after merging the IR removal from main:
+
+| Measure | IR-free main | IR-free + manual ramp |
+|---|---:|---:|
+| Flash (32,256 bytes) | 26,214 | 26,992 (+778) |
+| Static SRAM (2,048 bytes) | 1,051 | 1,065 (+14) |
+| Flash free | 6,042 | 5,264 |
+| SRAM remaining for stack + heap | 997 | 983 |
+
+Earlier this isolated change also compiled with IR still present (32,026 bytes
+flash / 1,319 bytes static SRAM); IR remains removed in the merged source.
+Neither figure measures runtime stack, heap, jitter, or physical motion.
+The manual ramp change does not modify JSON or restore the IR library.
+Integration with subsequent features requires repeating the size checks.
 
 `make test` exercises the production ramp on a host, including repeated
 commands, independent targets, decreases, reversal through zero, a delayed

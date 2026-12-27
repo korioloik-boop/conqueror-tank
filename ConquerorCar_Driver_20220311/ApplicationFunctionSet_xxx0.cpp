@@ -33,7 +33,6 @@ DeviceDriverSet_Voltage AppVoltage;
 DeviceDriverSet_Motor AppMotor;
 DeviceDriverSet_ULTRASONIC AppULTRASONIC;
 DeviceDriverSet_Servo AppServo;
-DeviceDriverSet_IRrecv AppIRrecv;
 /*f(x) int */
 static boolean
 function_xxx(long x, long s, long e) //f(x)
@@ -159,7 +158,6 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Init(void)
   AppServo.DeviceDriverSet_Servo_Init(90);
   AppKey.DeviceDriverSet_Key_Init();
   AppRBG_LED.DeviceDriverSet_RBGLED_Init(20);
-  AppIRrecv.DeviceDriverSet_IRrecv_Init();
   AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Init();
   AppITR20001.DeviceDriverSet_ITR20001_Init();
   res_error = AppMPU6050getdata.MPU6050_dveInit();
@@ -1682,109 +1680,6 @@ void ApplicationFunctionSet::ApplicationFunctionSet_KeyCommand(void)
     default:
 
       break;
-    }
-  }
-}
-/*Infrared remote control*/
-void ApplicationFunctionSet::ApplicationFunctionSet_IRrecv(void)
-{
-  uint8_t IRrecv_button;
-  static bool IRrecv_en = false;
-  if (AppIRrecv.DeviceDriverSet_IRrecv_Get(&IRrecv_button /*out*/))
-  {
-    IRrecv_en = true;
-    //Serial.println(IRrecv_button);
-  }
-  if (true == IRrecv_en)
-  {
-    switch (IRrecv_button)
-    {
-    case /* constant-expression */ 1:
-      /* code */
-      Application_ConquerorCarxxx0.Motion_Control = Forward;
-      break;
-    case /* constant-expression */ 2:
-      /* code */
-      Application_ConquerorCarxxx0.Motion_Control = Backward;
-      break;
-    case /* constant-expression */ 3:
-      /* code */
-      Application_ConquerorCarxxx0.Motion_Control = Left;
-      break;
-    case /* constant-expression */ 4:
-      /* code */
-      Application_ConquerorCarxxx0.Motion_Control = Right;
-      break;
-    case /* constant-expression */ 5:
-      /* code */
-      //Application_ConquerorCarxxx0.Motion_Control = stop_it;
-      Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
-      break;
-
-    case /* constant-expression */ 6:
-      /* code */ Application_ConquerorCarxxx0.Functional_Mode = TraceBased_mode;
-      break;
-    case /* constant-expression */ 7:
-      /* code */ Application_ConquerorCarxxx0.Functional_Mode = ObstacleAvoidance_mode;
-      break;
-    case /* constant-expression */ 8:
-      /* code */ Application_ConquerorCarxxx0.Functional_Mode = Follow_mode;
-      break;
-    case /* constant-expression */ 9:
-      /* code */ if (Application_ConquerorCarxxx0.Functional_Mode == TraceBased_mode) //Adjust the threshold of the line tracking module to adapt the actual environment
-      {
-        TrackingDetection_S += 10;
-        if (TrackingDetection_S > 600)
-        {
-          TrackingDetection_S = 600;
-        }
-        else if (TrackingDetection_S < 30)
-        {
-          TrackingDetection_S = 30;
-        }
-      }
-
-      break;
-    case /* constant-expression */ 10:
-      /* code */ if (Application_ConquerorCarxxx0.Functional_Mode == TraceBased_mode)
-      {
-        TrackingDetection_S = 250;
-      }
-      break;
-    case /* constant-expression */ 11:
-      /* code */ if (Application_ConquerorCarxxx0.Functional_Mode == TraceBased_mode)
-      {
-        TrackingDetection_S -= 10;
-        if (TrackingDetection_S > 600)
-        {
-          TrackingDetection_S = 600;
-        }
-        else if (TrackingDetection_S < 30)
-        {
-          TrackingDetection_S = 30;
-        }
-      }
-      break;
-
-    default:
-      Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
-      break;
-    }
-    /*achieve time-limited control on movement direction part*/
-    if (IRrecv_button < 5)
-    {
-      Application_ConquerorCarxxx0.Functional_Mode = Rocker_mode;
-      if (millis() - AppIRrecv.IR_PreMillis > 300)
-      {
-        IRrecv_en = false;
-        Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
-        AppIRrecv.IR_PreMillis = millis();
-      }
-    }
-    else
-    {
-      IRrecv_en = false;
-      AppIRrecv.IR_PreMillis = millis();
     }
   }
 }

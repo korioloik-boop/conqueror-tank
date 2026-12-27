@@ -42,7 +42,9 @@ make build TARGET=s3 DUMMY=1
 Use `python3 tools/firmware.py ...` on Linux/macOS without Make. Make defaults to
 `python3` on Unix or `py -3` on Windows; override with `PYTHON=python` if needed.
 S3 and WROVER share a core installation but need separate builds.
-Setup installs pinned cores/libraries into the Arduino CLI environment. To isolate
+Setup installs pinned cores/libraries into the Arduino CLI environment. UNO
+requires FastLED and Servo, not IRremote. Existing IRremote installations in a
+shared Arduino sketchbook are left alone and are not linked by this firmware. To isolate
 this from existing sketches, use Arduino CLI's `ARDUINO_DIRECTORIES_DATA` and
 `ARDUINO_DIRECTORIES_USER` directories consistently for setup, build and upload.
 
