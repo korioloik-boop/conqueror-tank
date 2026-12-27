@@ -426,6 +426,7 @@ const vidReload = document.getElementById("vidreload");
 if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
 let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true,padCameraNeedsNeutral=true;
+let automaticPilot=false; // explicit mode selection, not a held manual target
 let cameraIntent={pan:0,tilt:0};
 const cameraActive=()=>!!(cameraIntent.pan||cameraIntent.tilt);
 let driveTicket=0,cameraTicket=0;
@@ -569,12 +570,19 @@ function sendStop(){
 }
 function canPilot() { return wsUp && videoFresh && !document.hidden && document.hasFocus(); }
 function beginPilot(o) {
-  if (!canPilot()) return false;
-  pilotIntent = send(o);
-  return pilotIntent;
+  if (!canPilot() || !send(o)) {
+    // Failure to submit a replacement does not prove that the older motion
+    // stopped. Use the existing STOP-or-close path before forgetting it.
+    if (pilotIntent) halt();
+    return false;
+  }
+  pilotIntent = true;
+  automaticPilot = o.N===101;
+  if (!automaticPilot) clearModes();
+  return true;
 }
 function resetIntent() {
-  pilotIntent = false;
+  pilotIntent = false;automaticPilot=false;
   cameraIntent={pan:0,tilt:0};
   padNeedsNeutral = padCameraNeedsNeutral = true;
   clearKeyboardDrive(); clearCameraInput(); releaseMouse(); drawTarget();
@@ -587,8 +595,11 @@ function halt(explicit=false) {
   resetIntent();
 }
 function releaseDrive() {
+  // An explicitly selected legacy mode retains the original global STOP
+  // contract. Ordinary manual release uses the independent drive barrier.
+  if(pilotIntent&&automaticPilot){halt();return;}
   if (pilotIntent && !send({N:122,D1:0,D2:0})) closeUnconfirmedStop();
-  pilotIntent=false; motionState=null; activeDirection=9;gpCommand=0;renderSpeed();
+  pilotIntent=false;automaticPilot=false; motionState=null; activeDirection=9;gpCommand=0;renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
 }
@@ -1080,7 +1091,9 @@ function demandPWM(f,t) {
   return Math.round(Math.min(DEMAND_SCALE,Math.round(Math.hypot(f,t)))*255/DEMAND_SCALE);
 }
 function sendMotion(f,t,analog=false,assist=false) {
-  if(neutralDemand(f,t)){if(pilotIntent || gpCommand)releaseDrive();return false;}
+  // Neutral manual input releases only a held manual target; an explicitly
+  // selected legacy mode remains under its existing pilot lease.
+  if(neutralDemand(f,t)){if((pilotIntent&&!automaticPilot) || gpCommand)releaseDrive();return false;}
   // Coarse body-demand buckets now replace per-track PWM buckets. Roughly
   // 30 permille keeps differential changes near the old 15-PWM granularity;
   // zero/sign/assist transitions remain distinct, with the same 150 ms rate.
@@ -1166,7 +1179,8 @@ function gpPoll() {
   GP.prev=gp.buttons.slice();
   // STOP is always actionable for the connected controller, including
   // while either re-arm gate is waiting for neutral controls.
-  if(stop){halt(true);requestAnimationFrame(gpPoll);return;}
+  const heldStop=pressed(gp,3)||pressed(gp,1)||pressed(gp,9);
+  if(stop || (padNeedsNeutral&&pilotIntent&&heldStop)){halt(true);requestAnimationFrame(gpPoll);return;}
   if(padNeedsNeutral){
     clearPadCamera();
     if(neutralPad(gp)){padNeedsNeutral=padCameraNeedsNeutral=false;GP.prev=[];}

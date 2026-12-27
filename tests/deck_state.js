@@ -473,6 +473,73 @@ expectNoSend(()=>turnTick(500));expectNoSend(()=>key("d","KeyD",false,true));
 key("d","KeyD",true);
 console.log("Failed virtual-turn update revokes session; reconnect has no held input replay");
 
+// Local intent transitions only: no external socket or controller. The
+// submission function's return value alone must not forget an earlier intent.
+const reviewFailures=[];
+function regression(name,fn){
+  try{fn();console.log(name+" passed");}
+  catch(e){reviewFailures.push(name+": "+e.message);}
+}
+function freshReviewSession(){
+  run("disconnectSession();wantsSession=true;connect()");
+  WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
+  run('videoState(true,"LIVE")');
+}
+regression("Unsubmitted replacement of an existing intent",()=>{
+  freshReviewSession();
+  const result=run(`(()=>{
+    const submit=send,stop=sendStop;
+    let stopped=0;
+    try{
+      send=()=>true;
+      beginPilot({N:122,D1:200,D2:0});
+      send=()=>false;
+      sendStop=()=>{++stopped;return true;};
+      const replacement=beginPilot({N:122,D1:200,D2:0});
+      releaseDrive();
+      return [replacement,stopped,pilotIntent];
+    }finally{
+      send=submit;sendStop=stop;resetIntent();
+    }
+  })()`);
+  assert.deepEqual(Array.from(result),[false,1,false]);
+});
+regression("Neutral pad preserves an explicitly selected mode",()=>{
+  freshReviewSession();
+  run('selectProfile("gamepad")');
+  gp.mapping="standard";gp.axes=[0,0,0,0];gp.buttons.forEach(b=>b.pressed=false);
+  pads=[gp];poll();poll();
+  for(const mode of [1,2,3]){
+    run('halt()');
+    run('modeClick('+mode+')');assert.equal(last().N,101);
+    expectNoSend(()=>{poll();poll();});
+    assert.equal(run("pilotIntent"),true);
+    intervals.find(x=>x.ms===350).fn();assert.equal(last().N,121);
+    gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
+    gp.buttons[3].pressed=false;poll();poll();
+  }
+  // STOP is also available before the manual neutral gate re-arms.
+  run('modeClick(2)');
+  gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
+  gp.buttons[3].pressed=false;poll();poll();
+  // Taking over a ready mode with the stick creates ordinary manual intent;
+  // releasing that stick must still issue STOP.
+  run('modeClick(1)');poll();poll();
+  gp.axes[1]=-1;poll();assert.equal(last().N,122);
+  assert(!run("automaticPilot"));
+  gp.axes[1]=0;poll();driveNeutral();
+  // Explicit mode release is still global STOP, not a directional neutral.
+  run('modeClick(1);releaseDrive()');assert.equal(last().N,100);
+  assert(!run("automaticPilot")&&!run("pilotIntent"));
+  // A held STOP on a new explicit mode must still stop it before re-arming.
+  gp.buttons[3].pressed=true;poll();run('modeClick(2)');
+  const before=sent.length;poll();assert.equal(sent.length,before+1);
+  assert.equal(last().N,100);assert(!run("pilotIntent"));
+  gp.buttons[3].pressed=false;poll();
+});
+assert.deepEqual(reviewFailures,[],"Main review regressions");
+run("disconnectSession()");
+
 // A fresh video image must not make an old control RX sample look live.
 run('wsUp=true; videoFresh=true; diagPrevious={network:{rx_age_ms:3000,accept_age_ms:321,reject_age_ms:-1,accepted:3,rejected:1,depth:2,high_water:4,sent:9,dropped_full:2,rx:11}};viewerSample()');
 assert.equal(element("diagLink").textContent,"Control stale");
@@ -485,6 +552,7 @@ console.log("Independent control liveness and acceptance metrics rendered");
 // no actual device, transport or hardware involved.
 function reviewCheck(name, check) {
   try {
+    freshReviewSession();
     run('halt();selectProfile("keyboard");videoState(true,"LIVE")');
     check();
     console.log("Review regression: "+name+" passed");
@@ -509,7 +577,7 @@ reviewCheck("camera status preserves drive release and STOP",()=>{
   gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
   gp.buttons[3].pressed=false;poll();
   // A second STOP edge works even during global neutral gate.
-  gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
+  const before=sent.length;gp.buttons[3].pressed=true;poll();assert.equal(sent.length,before+1);assert.equal(last().N,100);
   gp.buttons[3].pressed=false;
 });
 reviewCheck("delayed steering timer cannot resume a stale pilot",()=>{

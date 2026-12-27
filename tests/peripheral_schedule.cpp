@@ -55,11 +55,39 @@ static void rangeCapture() {
     capture.edge(false,2419);
     assert(capture.take(2420,cm) && cm == 40);
 
-    // Empty space: retain the existing out-of-range sentinel, at the same
-    // window boundary, without blocking or polling for a pulse in a loop.
+    // The internal sample must distinguish a missing return from an actual
+    // measured 150 cm. The legacy wire sentinel belongs at the API boundary.
     capture.begin(20000);
     assert(!capture.take(31999,cm));
-    assert(capture.take(32000,cm) && cm == 150);
+    assert(capture.take(32000,cm) && cm == 0);
+
+    capture.begin(40000);
+    capture.edge(true,40200);
+    capture.edge(false,48900);
+    assert(capture.take(48901,cm) && cm == 150);
+    capture.begin(60000);
+    capture.edge(true,60200);
+    capture.edge(false,60257); // below the represented centimetre range
+    assert(capture.take(60258,cm) && cm == 0);
+    capture.begin(80000);
+    capture.edge(true,80200);
+    capture.edge(false,88958); // above the supported 150 cm range
+    assert(capture.take(88959,cm) && cm == 0);
+}
+
+static void rangeValidity() {
+    RangeCache result;
+    assert(result.legacyDistance() == 150 && !result.valid(0));
+    result.publish(100, 150);
+    assert(result.legacyDistance() == 150 && result.valid(350));
+    assert(!result.valid(351)); // a numeric cached value isn't current forever
+    result.publish(400, 40);
+    assert(result.legacyDistance() == 40 && result.valid(400));
+    result.publish(460, 0); // invalid replaces previous good sample
+    assert(result.legacyDistance() == 150 && !result.valid(461));
+    result.publish(UINT32_MAX-10, 40);
+    assert(result.valid(239));
+    assert(!result.valid(240));
 }
 
 static void calibration() {
@@ -116,6 +144,7 @@ int main() {
     periodicSampling();
     batteryIndicator();
     rangeCapture();
+    rangeValidity();
     calibration();
     std::puts("Periodic sensor cache, echo timestamps, battery phase and staged IMU calibration passed");
 }

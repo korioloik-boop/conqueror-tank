@@ -690,13 +690,17 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Tracking(void)
 void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
 {
   static bool waitingForEcho = false;
+  static bool modeActive = false;
+  static unsigned long timestamp = 0;
+  static bool en = false;
+  static uint8_t en_ULTRASONIC_Get = 0;
+  static uint8_t is_ULTRASONIC_Get = 1;
   if (Application_ConquerorCarxxx0.Functional_Mode == ObstacleAvoidance_mode)
   {
-    static unsigned long timestamp = 0;
-    static bool en = false;
-    static uint8_t en_ULTRASONIC_Get = 0;
-    static uint8_t is_ULTRASONIC_Get = 1;
-
+    if (!modeActive) {
+      modeActive = true;
+      ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
+    }
     if (Car_LeaveTheGround == false) //Check if the car leaves the ground
     {
       ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
@@ -707,6 +711,12 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
     }
     else
     {
+      if (!AppULTRASONIC.DistanceValid()) {
+        // An absent or stale sample never licenses movement. Keep scheduling
+        // the ordinary measurements so the cache can recover without blocking.
+        ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
+        en = false;
+      }
       if (is_ULTRASONIC_Get != en_ULTRASONIC_Get || en == false)
       {
         if (en != false)
@@ -719,6 +729,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
         }
         if (AppULTRASONIC.Pending()) return;
         waitingForEcho = false;
+        if (!AppULTRASONIC.DistanceValid()) return; // already stopped above
         UltrasoundData_cm = AppULTRASONIC.Distance();
         en_ULTRASONIC_Get = is_ULTRASONIC_Get;
       } else {
@@ -784,6 +795,10 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
     }
   } else {
     waitingForEcho = false;
+    modeActive = false;
+    en = false;
+    en_ULTRASONIC_Get = 0;
+    is_ULTRASONIC_Get = 1;
   }
 }
 
@@ -792,14 +807,14 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
 */
 void ApplicationFunctionSet::ApplicationFunctionSet_Follow(void)
 {
-
+  static bool en = false;
+  static unsigned long timestamp = 0;
   if (Application_ConquerorCarxxx0.Functional_Mode == Follow_mode)
   {
-    static bool en = false;
-    static unsigned long timestamp = 0;
-    if (Car_LeaveTheGround == false)
+    if (Car_LeaveTheGround == false || !AppULTRASONIC.DistanceValid())
     {
       ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
+      en = false;
       return;
     }
     else
@@ -840,12 +855,15 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Follow(void)
         {
           ApplicationFunctionSet_ConquerorCarMotionControl(Right, 255);
         }
-        else if (function_xxx((millis() - timestamp), 4000, 4500)) //+
+        else // The original search ends stopped, even if a loop was delayed.
         {
           ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
         }
       }
     }
+  } else {
+    // A previous search timer must not survive leaving this mode.
+    en = false;
   }
 }
 /*Servo motor control*/
