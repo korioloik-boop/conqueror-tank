@@ -9,7 +9,7 @@ let now=1000,pads=[];
 function element(id){
   if (!elements.has(id)) elements.set(id,{
     style:{},dataset:{},value:'90',textContent:'',className:'',attrs:{},
-    setAttribute(k,v){this.attrs[k]=String(v);},
+    setAttribute(k,v){this.attrs[k]=String(v);},removeAttribute(k){delete this.attrs[k];},
     classList:{toggle(){},remove(){},contains(){return false;},add(){}},
     addEventListener(name,fn){this[name]=fn;},setPointerCapture(){},blur(){},appendChild(){},
   });
@@ -17,8 +17,9 @@ function element(id){
 }
 class WS {
   static OPEN=1;
-  constructor(){this.readyState=1; this.bufferedAmount=0; WS.last=this;}
+  constructor(url){this.readyState=1; this.bufferedAmount=0; this.url=url; WS.last=this;}
   send(msg){sent.push(msg);}
+  close(){this.readyState=3;this.onclose?.();}
 }
 const document={
   hidden:false,fullscreenElement:null,pointerLockElement:null,hasFocus:()=>true,getElementById:element,querySelectorAll:()=>[],
@@ -29,7 +30,7 @@ const document={
   exitPointerLock(){document.pointerLockElement=null;events.get('pointerlockchange')?.();}
 };
 const c = vm.createContext({
-  console,document,WebSocket:WS,location:{search:'?proxy=1&diag=1',protocol:'http:',host:'localhost'},
+  console,document,WebSocket:WS,crypto:{getRandomValues:a=>a.fill(7)},location:{search:'?proxy=1&diag=1',protocol:'http:',host:'localhost'},
   URLSearchParams,URL,TextDecoder,AbortController,Uint8Array,Blob,performance:{now:()=>now},
   navigator:{getGamepads:()=>pads},localStorage:{getItem:()=>null,setItem(){}},
   fetch:()=>new Promise(()=>{}),requestAnimationFrame:fn=>raf.push(fn),
@@ -51,9 +52,9 @@ const count=sent.length;
 intervals.find(x=>x.ms===350).fn();
 assert.equal(sent.length,count,'focus loss clears motion intent, no renewals');
 vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1)',c);
-WS.last.onclose();
+WS.last.close();
 const after=sent.length;
-WS.last.onopen();WS.last.onmessage({data:'{link_up}'});
+vm.runInContext("connect()",c);WS.last.onopen();WS.last.onmessage({data:'{link_up}'});
 intervals.find(x=>x.ms===350).fn();
 assert.equal(sent.length,after,'reconnect does not replay a held move');
 vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1); lastDecoded=0; openedAt=performance.now()-5000',c);
@@ -160,3 +161,18 @@ run('selectProfile("keyboard")');assert.equal(last().N,100);expectNoSend(()=>pol
 assert.equal(run('ageP95({bins:[0,0,0,0,0,0]},{bins:[0,3,7,0,0,0]})'),"≤67 ms");
 assert.equal(run('deviceDelta({sample_us:2000,captured:4},{sample_us:1000,captured:1},"captured")'),"—");
 console.log("Cockpit profiles, speed cap, pointer capture, uniform camera target steps, DS4 gates and diagnostic resets passed");
+
+// The second tab's refusal never starts video, sends STOP or retries on its
+// own. Explicit Retry creates a fresh transport for the same document SID.
+run("disconnectSession()");const blocked=sent.length;
+run("wantsSession=true;connect()");const refused=WS.last;
+assert.match(refused.url,/sid=[0-9a-f]{32}$/);
+refused.onopen();assert.equal(run("wsUp"),false);
+refused.onmessage({data:"{session_busy}"});
+assert.equal(run("wantsSession"),false);assert.equal(run("wsUp"),false);
+assert.equal(run("videoAbort"),null);assert.equal(sent.length,blocked);
+element("sessionBtn").onclick();assert.notEqual(WS.last,refused);
+WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
+assert.equal(run("wsUp"),true);assert.equal(run("videoFresh"),false);
+assert.equal(sent.length,blocked,"new session does not replay a drive");
+console.log("Session refusal, explicit retry, video and command gating passed");

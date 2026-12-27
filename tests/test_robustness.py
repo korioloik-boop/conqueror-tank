@@ -60,138 +60,125 @@ class ParserTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
+    A="a"*32
+    B="b"*32
+
     async def asyncSetUp(self):
-        self.stats = {"streams":0, "websockets":0}
-        self.commands = []
-        self.runs = []
+        self.stats={"streams":0,"websockets":0}
+        self.commands=[];self.runs=[]
+        self.device=p.Operator()
         async def camera_stream(req):
-            self.stats["streams"] += 1
-            r = web.StreamResponse(headers={"Content-Type":"multipart/x-mixed-replace;boundary=frame"})
-            await r.prepare(req)
+            lease=self.device.start_stream(req.query.get("sid"))
+            self.stats["streams"]+=1
+            r=web.StreamResponse(headers={"Content-Type":"multipart/x-mixed-replace;boundary=frame"})
             try:
-                while True:
+                await r.prepare(req)
+                while self.device.owns(lease):
                     await r.write(part())
-                    await asyncio.sleep(.02)
-            except (ConnectionError, asyncio.CancelledError):
-                return r
+                    await asyncio.sleep(.03)
+            except (ConnectionError,asyncio.CancelledError):
+                pass
+            finally:self.device.end_stream(lease)
+            return r
         async def camera_ws(req):
-            self.stats["websockets"] += 1
-            ws = web.WebSocketResponse()
-            await ws.prepare(req)
-            async for msg in ws:
-                self.commands.append(msg.data)
+            lease=self.device.claim(req.query.get("sid"))
+            ws=web.WebSocketResponse();await ws.prepare(req)
+            if lease is None:
+                await ws.send_str("{session_busy}");await ws.close();return ws
+            self.stats["websockets"]+=1;self.device.activate(lease)
+            try:
+                await ws.send_str("{link_up}")
+                async for msg in ws:
+                    if msg.type.name=="TEXT":self.commands.append(msg.data)
+            finally:self.device.control_closed(lease)
             return ws
-        runner, port = await serve([web.get("/stream", camera_stream),web.get("/ws",camera_ws)])
+        async def camera_diag(req):
+            with self.device.http_permit(req):
+                return web.json_response({"version":1,"sample_us":5000,"captured":4})
+        runner,port=await serve([web.get("/stream",camera_stream),web.get("/ws",camera_ws),web.get("/video-diag",camera_diag)])
         self.runs.append(runner)
-        self.old = p.TANK,p.STREAM_PORT,p.WS_PORT,p.TOKEN,d.UPSTREAM,d.TOKEN
-        p.TANK="127.0.0.1";p.STREAM_PORT=port;p.WS_PORT=port;p.TOKEN="test"
-        self.sh=p.StreamHub(); self.wh=p.WsHub()
-        r, self.pp = await serve([web.get("/stream",p.stream),web.get("/ws",p.ws)],{"streamhub":self.sh,"wshub":self.wh})
+        self.old=p.TANK,p.WEB_PORT,p.STREAM_PORT,p.WS_PORT,p.TOKEN,d.UPSTREAM,d.TOKEN
+        p.TANK="127.0.0.1";p.WEB_PORT=p.STREAM_PORT=p.WS_PORT=port;p.TOKEN="test"
+        self.camera_port=port
+        self.operator=p.Operator()
+        r,self.pp=await serve([web.get("/stream",p.stream),web.get("/ws",p.ws),web.get("/video-diag",p.video_diag)],{p.OPERATOR:self.operator})
         self.runs.append(r)
-        d.UPSTREAM=f"http://127.0.0.1:{self.pp}"; d.TOKEN="test"
-        r,self.dp=await serve([web.get("/ws",d.ws)])
+        d.UPSTREAM=f"http://127.0.0.1:{self.pp}";d.TOKEN="test"
+        r,self.dp=await serve([web.get("/ws",d.ws),web.get("/stream",d.stream),web.get("/video-diag",d.video_diag)])
         self.runs.append(r)
         self.client=ClientSession()
 
     async def asyncTearDown(self):
         await self.client.close()
-        for r in reversed(self.runs):
-            await r.cleanup()
-        for hub in (self.sh,self.wh):
-            hub.clients.clear()
-            if hub.task:
-                task=hub.task
-                task.cancel()
-                await asyncio.gather(task,return_exceptions=True)
-        p.TANK,p.STREAM_PORT,p.WS_PORT,p.TOKEN,d.UPSTREAM,d.TOKEN=self.old
+        for r in reversed(self.runs):await r.cleanup()
+        p.TANK,p.WEB_PORT,p.STREAM_PORT,p.WS_PORT,p.TOKEN,d.UPSTREAM,d.TOKEN=self.old
 
-    async def peer(self, deck=False):
-        port=self.dp if deck else self.pp
-        ws=await self.client.ws_connect(f"http://127.0.0.1:{port}/ws" + ("?k=test" if deck else ""))
-        async with asyncio.timeout(3):
-            while (await ws.receive()).data != "{link_up}":
-                pass
+    async def peer(self,sid,deck=False,busy=False,direct=False):
+        port=self.camera_port if direct else self.dp if deck else self.pp
+        q="?sid="+sid+("&k=test" if deck else "")
+        ws=await self.client.ws_connect(f"http://127.0.0.1:{port}/ws"+q)
+        msg=await asyncio.wait_for(ws.receive(),3)
+        self.assertEqual(msg.data,"{session_busy}" if busy else "{link_up}")
         return ws
 
-    async def test_stream_one_upstream_and_bounded_queue(self):
-        a,b=await self.sh.subscribe(),await self.sh.subscribe()
-        self.assertEqual(await asyncio.wait_for(a.get(),2), FRAME)
-        await asyncio.sleep(.09)
-        self.assertEqual(self.stats["streams"],1)
-        self.assertEqual(b.qsize(),1)
-        self.sh.unsubscribe(a); self.sh.unsubscribe(b)
-        await until(lambda:self.sh.task is None)
-        self.assertIsNone(self.sh.latest)
+    async def request(self,path,sid,deck=False):
+        port=self.dp if deck else self.pp
+        return await self.client.get(f"http://127.0.0.1:{port}/{path}",params={"sid":sid,**({"k":"test"} if deck else {})})
 
-    async def test_stalled_open_stream_reconnects(self):
-        requests = 0
-        async def stall_once(req):
-            nonlocal requests
-            requests += 1
-            r = web.StreamResponse(headers={"Content-Type":"multipart/x-mixed-replace;boundary=frame"})
-            await r.prepare(req)
-            try:
-                await r.write(part())
-                if requests == 1: # silent, still-open socket; no ConnectionResetError yet
-                    await asyncio.sleep(10)
-                else:
-                    while True:
-                        await r.write(part())
-                        await asyncio.sleep(.03)
-            except (ConnectionError, asyncio.CancelledError):
-                return r
-            return r
-        runner, port=await serve([web.get("/stream",stall_once)])
-        self.runs.append(runner)
-        p.STREAM_PORT=port
-        q=await self.sh.subscribe()
-        self.assertEqual(await asyncio.wait_for(q.get(),2),FRAME)
-        self.assertEqual(await asyncio.wait_for(q.get(),9),FRAME)
-        self.assertGreaterEqual(requests,2)
-        self.sh.unsubscribe(q)
-        await until(lambda:self.sh.task is None)
-
-    async def test_pilot_expiry_and_no_viewer_stop(self):
-        pilot, viewer=await self.peer(),await self.peer()
-        self.assertEqual(self.stats["websockets"],1)
-        await pilot.send_str('{"N":120,"D1":100,"D2":1,"D3":100,"D4":1}')
-        await until(lambda:self.wh.pilot is not None)
-        await viewer.send_str('{"N":102,"D1":4}')
-        self.assertEqual((await viewer.receive()).data,"{pilot_busy}")
-        await viewer.close()
-        await until(lambda:len(self.wh.clients)==1)
+    async def test_one_session_across_front_proxy_and_device(self):
+        owner=await self.peer(self.A,deck=True)
+        video=await self.request("stream",self.A,deck=True)
+        self.assertEqual(video.status,200)
+        self.assertIn(FRAME,await asyncio.wait_for(video.content.readexactly(len(part())),3))
+        async with await self.request("video-diag",self.A,deck=True) as diag:
+            self.assertEqual(diag.status,200)
+            self.assertEqual((await diag.json())["captured"],4)
+        await owner.send_str('{"N":102,"D1":1}')
+        await until(lambda:any('"N":102' in x for x in self.commands))
+        # A second tab/device, duplicate control SID, or direct bypass is
+        # rejected without disturbing the live operator or opening upstream.
+        for sid,direct in ((self.B,False),(self.A,False),(self.B,True)):
+            rejected=await self.peer(sid,busy=True,direct=direct);await rejected.close()
+        for path,sid in (("stream",self.B),("stream",self.A),("video-diag",self.B)):
+            async with await self.request(path,sid) as r:self.assertEqual(r.status,409)
+        self.assertEqual(self.stats,{"streams":1,"websockets":1})
         self.assertNotIn(p.STOP,self.commands)
-        await pilot.send_str("{Heartbeat}") # must not extend movement
-        await pilot.send_str('{"H":"d","N":21,"D1":2}')
-        await until(lambda:p.STOP in self.commands,3)
-        self.assertIsNone(self.wh.pilot)
-        self.assertGreaterEqual(sum('"N":21' in x for x in self.commands),1)
-        self.assertNotIn('{"N":102,"D1":4}',self.commands)
-        await pilot.close()
-        await until(lambda:self.wh.task is None)
-        self.assertIsNone(self.wh.up)
-
-    async def test_front_door_closes_when_client_closes(self):
-        client=await self.peer(deck=True)
-        await client.send_str('{"N":102,"D1":1}')
-        await until(lambda:self.wh.pilot is not None)
-        await client.close()
+        await owner.close()
         await until(lambda:p.STOP in self.commands)
-        await until(lambda:self.wh.task is None)
-        self.assertIsNone(self.wh.up)
+        await asyncio.wait_for(video.content.read(),4);video.close()
+        await until(lambda:self.operator.current is None and self.device.current is None)
+        before=list(self.commands)
+        second=await self.peer(self.B)
+        async with await self.request("video-diag",self.B) as r:self.assertEqual(r.status,200)
+        await asyncio.sleep(.15)
+        self.assertEqual(self.commands,before,"new operator must not replay old commands")
+        await second.close()
 
-    async def test_pilot_keepalive_only_owner(self):
-        a,b=await self.peer(),await self.peer()
-        await a.send_str('{"N":102,"D1":1}')
-        await until(lambda:self.wh.pilot is not None)
+    async def test_direct_owner_blocks_proxy_until_release(self):
+        direct=await self.peer(self.A,direct=True)
+        rejected=await self.peer(self.B,busy=True);await rejected.close()
+        await until(lambda:self.operator.current is None)
+        self.assertEqual(self.stats["websockets"],1)
+        await direct.close();await until(lambda:self.device.current is None)
+        next_owner=await self.peer(self.B);await next_owner.close()
+
+    async def test_pilot_expiry_and_only_explicit_renewal(self):
+        ws=await self.peer(self.A)
+        await ws.send_str('{"N":102,"D1":1}')
+        await until(lambda:any('"N":102' in x for x in self.commands))
         await asyncio.sleep(.9)
-        await a.send_str('{"N":121}')
-        await asyncio.sleep(.9)
+        await ws.send_str('{"N":121}')
+        await asyncio.sleep(.8)
         self.assertNotIn(p.STOP,self.commands)
-        await b.send_str('{"N":121}')
-        self.assertEqual((await b.receive()).data,"{pilot_busy}")
+        await ws.send_str("{Heartbeat}")
         await until(lambda:p.STOP in self.commands,2)
-        await a.close();await b.close()
+        await ws.close()
+
+    async def test_read_only_request_does_not_claim_session(self):
+        async with await self.request("video-diag",self.A) as r:self.assertEqual(r.status,409)
+        async with await self.request("stream",self.A) as r:self.assertEqual(r.status,409)
+        self.assertIsNone(self.operator.current)
+        self.assertEqual(self.stats,{"streams":0,"websockets":0})
 
 
 if __name__ == "__main__":

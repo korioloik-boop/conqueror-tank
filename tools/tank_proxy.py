@@ -1,24 +1,11 @@
 #!/usr/bin/env python3
-"""Reverse proxy on the host for remote tank access, with MULTIPLEXING.
-
-Serves the cockpit and forwards the tank's video/websocket/http to it, injecting
-the tank access token server-side so it never rides in the browser. Meant to be
-exposed to the tailnet via `tailscale serve`.
-
-Multiplexing is the point: the proxy holds exactly ONE upstream MJPEG stream and
-ONE upstream WebSocket to the camera, and fans them out to any number of
-browsers/devices. So no matter how many people watch, the ESP32-S3 only ever
-sees a single client, which is what its tiny socket + WiFi budget can handle.
-That kills the "second viewer freezes everything" problem.
-
-Env:
-  TANK_HOST         tank hostname (default conqueror.local)
-  TANK_TOKEN        tank access token (required)
-  PROXY_PORT        local listen port (default 8790)
-  TANK_WEB_PORT / TANK_STREAM_PORT / TANK_WS_PORT  upstream ports (80/81/82)
-  SNAP_DIR          snapshot folder (default ~/conqueror-snaps)
+"""Local, single-operator cockpit bridge. Tailscale may expose the loopback
+host over HTTPS (Gamepad API / browser secure context). The LAN front door
+authenticates separately. One random document SID is forwarded to the ESP
+across one WS, one bounded MJPEG stream and short HTTP requests.
 """
 import asyncio
+from contextlib import contextmanager
 import datetime
 import html
 import json
@@ -56,34 +43,103 @@ def _token():
 
 TOKEN = _token()
 
-# aiohttp's asynchronous resolver handles hostnames without blocking the
-# event loop (the pilot lease must not depend on synchronous mDNS).
-def _host():
-    return TANK
-
-def _reresolve():
-    pass  # sessions are recreated on reconnect, so DNS is resolved again
-
-def _safe(s):
-    # Never let the access token reach a log line (aiohttp errors quote the URL).
-    s = str(s)
-    return s.replace(TOKEN, "***") if TOKEN else s
-
-
 def _web():
-    return f"http://{_host()}:{WEB_PORT}"
+    return f"http://{TANK}:{WEB_PORT}"
 
 
 def _stream_url():
-    return f"http://{_host()}:{STREAM_PORT}/stream?k={TOKEN}"
+    return f"http://{TANK}:{STREAM_PORT}/stream"
 
 
 def _ws_url():
-    return f"ws://{_host()}:{WS_PORT}/ws?k={TOKEN}"
+    return f"ws://{TANK}:{WS_PORT}/ws"
 
 
-# ---- MJPEG stream multiplexer ---------------------------------------------
+def upstream_params(lease):
+    return {"k": TOKEN, "sid": lease.sid}
 
+
+def valid_sid(sid):
+    return bool(re.fullmatch(r"[a-f0-9]{32}", sid or ""))
+
+
+class Lease:
+    def __init__(self, sid):
+        self.sid = sid
+        self.active = False
+        self.control_closed = False
+        self.closing = asyncio.Event()
+        self.streaming = False
+        self.http = 0
+        self.latest = None
+
+
+class Operator:
+    """All state transitions are synchronous on one asyncio event loop.
+    No queued takeover: keep the lease reserved until its operations drain."""
+    def __init__(self):
+        self.current = None
+
+    def claim(self, sid):
+        if not valid_sid(sid) or self.current is not None:
+            return None
+        self.current = Lease(sid)
+        return self.current
+
+    def owns(self, lease):
+        return self.current is lease and lease.active and not lease.closing.is_set()
+
+    def authorize(self, sid):
+        current = self.current
+        if current and self.owns(current) and current.sid == sid:
+            return current
+        raise web.HTTPConflict(text="Active cockpit session required or another operator is connected")
+
+    def activate(self, lease):
+        if self.current is lease and not lease.closing.is_set():
+            lease.active = True
+
+    def begin_close(self, lease):
+        if self.current is lease:
+            lease.active = False
+            lease.closing.set()
+            lease.latest = None
+
+    def _drain(self, lease):
+        if self.current is lease and lease.control_closed and not lease.streaming and not lease.http:
+            self.current = None
+
+    def control_closed(self, lease):
+        self.begin_close(lease)
+        lease.control_closed = True
+        self._drain(lease)
+
+    def start_stream(self, sid):
+        lease = self.authorize(sid)
+        if lease.streaming:
+            raise web.HTTPConflict(text="This cockpit already has a video connection")
+        lease.streaming = True
+        return lease
+
+    def end_stream(self, lease):
+        lease.streaming = False
+        lease.latest = None
+        self._drain(lease)
+
+    @contextmanager
+    def http_permit(self, request):
+        lease = self.authorize(request.query.get("sid"))
+        lease.http += 1
+        try:
+            yield lease
+        finally:
+            lease.http -= 1
+            self._drain(lease)
+
+
+OPERATOR = web.AppKey("operator", Operator)
+
+# ---- Single MJPEG reader / bounded latest-frame queue ----------------------
 MAX_HEADER = 4096
 MAX_FRAME = 2 * 1024 * 1024
 
@@ -121,95 +177,62 @@ async def _iter_mjpeg(reader):
         yield frame
 
 
-class StreamHub:
-    """One upstream, bounded latest-frame queues, explicit client lifecycle."""
-    def __init__(self):
-        self.clients = set()
-        self.task = None
-        self.latest = None
+async def _read_video(operator, lease, queue):
+    # Retain the bounded MJPEG parser and one-slot latest-frame buffer; don't
+    # create per-viewer queues, don't open a camera stream without a control WS.
+    timeout = aiohttp.ClientTimeout(total=None, sock_read=6, sock_connect=5)
+    while operator.owns(lease):
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as s:
+                async with s.get(_stream_url(), params=upstream_params(lease), allow_redirects=False) as r:
+                    r.raise_for_status()
+                    if not r.headers.get("Content-Type","").lower().startswith("multipart/x-mixed-replace"):
+                        raise ValueError("upstream is not MJPEG")
+                    async for frame in _iter_mjpeg(r.content):
+                        if not operator.owns(lease):
+                            break
+                        lease.latest=frame
+                        if queue.full():queue.get_nowait()
+                        queue.put_nowait(frame)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            pass  # never log a URL carrying access/session identifiers
+        finally:
+            lease.latest=None
+        if operator.owns(lease):
+            await asyncio.sleep(.5)
 
-    def _ensure(self):
-        if self.task is None or self.task.done():
-            self.task = asyncio.create_task(self._run())
-            self.task.add_done_callback(self._done)
-
-    def _done(self, task):
-        if self.task is task:
-            self.task = None
-            self.latest = None
-            if self.clients:
-                self._ensure()
-
-    async def _run(self):
-        timeout = aiohttp.ClientTimeout(total=None, sock_read=6, sock_connect=5)
-        while self.clients:
-            try:
-                async with aiohttp.ClientSession(timeout=timeout) as s:
-                    async with s.get(_stream_url()) as r:
-                        r.raise_for_status()
-                        if not r.headers.get("Content-Type", "").lower().startswith("multipart/x-mixed-replace"):
-                            raise ValueError("upstream is not MJPEG")
-                        frames = _iter_mjpeg(r.content)
-                        while self.clients:
-                            try:
-                                frame = await asyncio.wait_for(anext(frames), timeout=6)
-                            except StopAsyncIteration:
-                                break
-                            self.latest = frame
-                            for q in list(self.clients):
-                                if q.full():
-                                    q.get_nowait()
-                                q.put_nowait(frame)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                print("stream hub:", _safe(e))
-            finally:
-                self.latest = None
-                _reresolve()
-                for q in self.clients:
-                    while not q.empty():
-                        q.get_nowait()
-            if self.clients:
-                await asyncio.sleep(0.5)
-
-    async def subscribe(self):
-        q = asyncio.Queue(maxsize=1)
-        self.clients.add(q)
-        self._ensure()
-        return q
-
-    def unsubscribe(self, q):
-        self.clients.discard(q)
-        if not self.clients and self.task:
-            self.task.cancel()
-
-async def _write_frame(resp, frame):
-    await resp.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame))
-    await resp.write(frame)
 
 async def stream(request):
-    hub = request.app["streamhub"]
-    q = await hub.subscribe()
-    resp = web.StreamResponse(status=200, headers={
-        "Content-Type": "multipart/x-mixed-replace;boundary=frame",
-        "Cache-Control": "no-store",
-    })
+    operator=request.app[OPERATOR]
+    lease=operator.start_stream(request.query.get("sid"))
+    queue=asyncio.Queue(maxsize=1)
+    worker=asyncio.create_task(_read_video(operator,lease,queue))
+    closed=asyncio.create_task(lease.closing.wait())
+    pending=None
+    resp=web.StreamResponse(headers={"Content-Type":"multipart/x-mixed-replace;boundary=frame","Cache-Control":"no-store"})
     try:
         await resp.prepare(request)
-        if hub.latest is not None:
-            await asyncio.wait_for(_write_frame(resp, hub.latest), 2)
-        while True:
-            frame = await asyncio.wait_for(q.get(), timeout=7)
-            await asyncio.wait_for(_write_frame(resp, frame), timeout=2)
-    except (ConnectionError, asyncio.TimeoutError):
-        resp.force_close()
+        while operator.owns(lease):
+            pending=asyncio.create_task(queue.get())
+            done,_=await asyncio.wait({pending,closed},return_when=asyncio.FIRST_COMPLETED)
+            if closed in done or not operator.owns(lease):
+                break
+            frame=pending.result()
+            pending=None
+            part=b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"%len(frame)+frame
+            await asyncio.wait_for(resp.write(part),2)
+    except (ConnectionError,asyncio.TimeoutError):
+        pass
     finally:
-        hub.unsubscribe(q)
+        tasks=[worker,closed]+([pending] if pending else [])
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+        operator.end_stream(lease)
+        resp.force_close()
     return resp
 
 
-# ---- WebSocket multiplexer -------------------------------------------------
+# ---- Sole WebSocket and independent pilot renewal -------------------------
 MOTION = {1, 2, 3, 4, 101, 102, 120}
 STOP = '{"H":"t","N":100}'
 PILOT_TTL = 1.5
@@ -229,174 +252,116 @@ def _motion_stop(obj):
         (obj.get("D1") == 0 or obj.get("D2") == 0) and
         (obj.get("D3") == 0 or obj.get("D4") == 0))
 
-class WsHub:
-    """One upstream WS; only an active pilot may refresh the motion lease."""
-    def __init__(self):
-        self.clients = set()
-        self.up = None
-        self.task = None
-        self.pilot = None
-        self.pilot_at = 0.0
-        self.lock = asyncio.Lock()
+class Control:
+    """Movement permission expires independently of network/session activity."""
+    def __init__(self, upstream):
+        self.up=upstream
+        self.pilot=False
+        self.pilot_at=0.0
+        self.lock=asyncio.Lock()
 
-    def _ensure(self):
-        if self.task is None or self.task.done():
-            self.task = asyncio.create_task(self._run())
-            self.task.add_done_callback(self._done)
-
-    def _done(self, task):
-        if self.task is task:
-            self.task = None
-            self.up = None
-            self.pilot = None
-            if self.clients:
-                self._ensure()
-
-    async def _notify(self, client, data):
+    async def _send(self,data):
+        if self.up.closed:return False
         try:
-            await asyncio.wait_for(client.send_str(data), 0.35)
-        except (ConnectionError, RuntimeError, asyncio.TimeoutError):
-            try:
-                await asyncio.wait_for(client.close(), 0.5)
-            except Exception:
-                pass
-
-    async def _broadcast(self, data):
-        await asyncio.gather(*(self._notify(c, data) for c in list(self.clients)))
-
-    async def _run(self):
-        timeout = aiohttp.ClientTimeout(total=None, sock_connect=5)
-        while self.clients:
-            tick = None
-            try:
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.ws_connect(_ws_url(), heartbeat=10, max_msg_size=1024) as up:
-                        # Reconnect never replays old moves or retains an old owner.
-                        self.pilot = None
-                        self.up = up
-                        await self._broadcast("{link_up}")
-                        tick = asyncio.create_task(self._tick(up))
-                        try:
-                            async for msg in up:
-                                if msg.type == aiohttp.WSMsgType.TEXT:
-                                    await self._broadcast(msg.data)
-                        finally:
-                            tick.cancel()
-                            await asyncio.gather(tick, return_exceptions=True)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                print("ws hub:", _safe(e))
-            finally:
-                self.up = None
-                self.pilot = None
-                _reresolve()
-                await self._broadcast("{link_down}")
-            if self.clients:
-                await asyncio.sleep(0.5)
-
-    async def _send_locked(self, data):
-        up = self.up
-        if up is None or up.closed:
-            return False
-        try:
-            await asyncio.wait_for(up.send_str(data), 0.5)
+            await asyncio.wait_for(self.up.send_str(data),.5)
             return True
-        except (ConnectionError, RuntimeError, asyncio.TimeoutError):
-            await up.close()
+        except (ConnectionError,RuntimeError,asyncio.TimeoutError):
+            await self.up.close()
             return False
 
-    async def _tick(self, up):
-        next_poll = next_heartbeat = 0.0
-        while self.clients and not up.closed:
-            async with self.lock:
-                now = time.monotonic()
-                if self.pilot is not None and now - self.pilot_at >= PILOT_TTL:
-                    self.pilot = None
-                    await self._send_locked(STOP)
-                # Network heartbeat is not a drive keepalive. One range request
-                # every 700 ms for the whole cockpit, irrespective of viewers.
-                if now >= next_heartbeat:
-                    if not await self._send_locked("{Heartbeat}"):
-                        return
-                    next_heartbeat = now + 1
-                if now >= next_poll:
-                    if not await self._send_locked('{"H":"d","N":21,"D1":2}'):
-                        return
-                    next_poll = now + 0.7
-            await asyncio.sleep(0.1)
+    async def _expire(self,now):
+        if self.pilot and now-self.pilot_at>=PILOT_TTL:
+            self.pilot=False
+            await self._send(STOP)
 
-    async def send(self, client, data):
-        if data == "{Heartbeat}":
-            return True
-        obj = _command(data)
-        if obj is None:
-            return False
-        n = obj["N"]
-        # The deck uses a single central range poll. Explicit CLI-style
-        # requests with a different tag still get forwarded.
-        if n == 21 and obj.get("H") == "d":
-            return True
+    async def send(self,data):
         async with self.lock:
-            now = time.monotonic()
-            if self.pilot is not None and now - self.pilot_at >= PILOT_TTL:
-                self.pilot = None
-                await self._send_locked(STOP)
-            if n == 100:
-                self.pilot = None
-                return await self._send_locked(data)
-            if n == 121:
-                if self.pilot is not client:
-                    return False
-                ok = await self._send_locked(data)
-                if ok:
-                    self.pilot_at = now
+            now=time.monotonic()
+            await self._expire(now)
+            if data=="{Heartbeat}":
+                return await self._send(data) # operator connectivity, not a drive keepalive
+            obj=_command(data)
+            if obj is None:return False
+            n=obj["N"]
+            if n==100:
+                self.pilot=False
+                return await self._send(data)
+            if n==121:
+                if not self.pilot:return False
+                ok=await self._send(data)
+                if ok:self.pilot_at=now
                 return ok
             if n in MOTION:
                 if _motion_stop(obj):
-                    if self.pilot is None:
-                        return True
-                    if self.pilot is not client:
-                        return False
-                    self.pilot = None
-                    return await self._send_locked(STOP)
-                if self.pilot is not None and self.pilot is not client:
-                    return False
-                ok = await self._send_locked(data)
-                if ok:
-                    self.pilot, self.pilot_at = client, now
+                    was=self.pilot;self.pilot=False
+                    return not was or await self._send(STOP)
+                ok=await self._send(data)
+                if ok:self.pilot=True;self.pilot_at=now
                 return ok
-            if n not in (21, 22, 23) and self.pilot is not None and self.pilot is not client:
-                return False
-            return await self._send_locked(data)
+            return await self._send(data)
 
-    def subscribe(self, ws):
-        self.clients.add(ws)
-        self._ensure()
+    async def tick(self):
+        while not self.up.closed:
+            async with self.lock:
+                await self._expire(time.monotonic())
+            await asyncio.sleep(.1)
 
-    async def unsubscribe(self, ws):
-        self.clients.discard(ws)
+    async def stop(self):
         async with self.lock:
-            if self.pilot is ws:
-                self.pilot = None
-                await self._send_locked(STOP)
-            if not self.clients and self.task:
-                self.task.cancel()
+            if self.pilot:
+                self.pilot=False
+                await self._send(STOP)
+
 
 async def ws(request):
-    hub = request.app["wshub"]
-    client = web.WebSocketResponse(heartbeat=10, max_msg_size=1024)
-    await client.prepare(request)
-    hub.subscribe(client)
+    operator=request.app[OPERATOR]
+    sid=request.query.get("sid")
+    if not valid_sid(sid):
+        raise web.HTTPBadRequest(text="Missing or invalid cockpit session ID")
+    client=web.WebSocketResponse(heartbeat=10,max_msg_size=1024)
+    lease=operator.claim(sid)
+    if lease is None:
+        await client.prepare(request)
+        await client.send_str("{session_busy}")
+        await client.close(code=1008,message=b"Another cockpit is active")
+        return client
+    control=None
+    tasks=[]
     try:
-        if hub.up is not None:
-            await hub._notify(client, "{link_up}")
-        async for msg in client:
-            if msg.type == aiohttp.WSMsgType.TEXT:
-                if not await hub.send(client, msg.data):
-                    await hub._notify(client, "{pilot_busy}")
+        await client.prepare(request)
+        timeout=aiohttp.ClientTimeout(total=None,sock_connect=5)
+        async with aiohttp.ClientSession(timeout=timeout) as s:
+            async with s.ws_connect(_ws_url(),params=upstream_params(lease),heartbeat=10,max_msg_size=1024) as up:
+                initial=await asyncio.wait_for(up.receive(),5)
+                if initial.type!=aiohttp.WSMsgType.TEXT or initial.data!="{link_up}":
+                    await client.send_str("{session_busy}" if initial.data=="{session_busy}" else "{link_down}")
+                    return client
+                control=Control(up)
+                operator.activate(lease)
+                await client.send_str("{link_up}")
+                async def inbound():
+                    async for m in client:
+                        if m.type==aiohttp.WSMsgType.TEXT and not await control.send(m.data):
+                            await asyncio.wait_for(client.send_str("{pilot_busy}"),.5)
+                async def outbound():
+                    async for m in up:
+                        if m.type==aiohttp.WSMsgType.TEXT:
+                            await asyncio.wait_for(client.send_str(m.data),.5)
+                tasks=[asyncio.create_task(inbound()),asyncio.create_task(outbound()),asyncio.create_task(control.tick())]
+                try:
+                    await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    operator.begin_close(lease)
+                    for t in tasks:t.cancel()
+                    await asyncio.gather(*tasks,return_exceptions=True)
+                    await control.stop()
+    except (ConnectionError,RuntimeError,aiohttp.ClientError,asyncio.TimeoutError):
+        pass
     finally:
-        await hub.unsubscribe(client)
+        operator.begin_close(lease)
+        if not client.closed:
+            await client.close()
+        operator.control_closed(lease)
     return client
 
 
@@ -409,38 +374,38 @@ async def index(request):
 
 
 async def video_diag(request):
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
-            async with s.get(f"{_web()}/video-diag", params={"k": TOKEN}, allow_redirects=False) as r:
-                if r.status != 200 or r.content_type != "application/json":
-                    return web.json_response({"error": "diagnostics unavailable"}, status=502)
-                try:
-                    await r.content.readexactly(8193)
-                except asyncio.IncompleteReadError as e:
-                    body = e.partial
-                else:
-                    return web.json_response({"error": "diagnostics too large"}, status=502)
-        return web.Response(body=body, content_type="application/json",
-                            headers={"Cache-Control": "no-store"})
-    except (aiohttp.ClientError, asyncio.TimeoutError):
-        return web.json_response({"error": "diagnostics unavailable"}, status=502)
+    with request.app[OPERATOR].http_permit(request) as lease:
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
+                async with s.get(f"{_web()}/video-diag",params=upstream_params(lease),allow_redirects=False) as r:
+                    if r.status != 200 or r.content_type != "application/json":
+                        return web.json_response({"error":"diagnostics unavailable"},status=502)
+                    try:
+                        await r.content.readexactly(8193)
+                    except asyncio.IncompleteReadError as e:
+                        body=e.partial
+                    else:
+                        return web.json_response({"error":"diagnostics too large"},status=502)
+            return web.Response(body=body,content_type="application/json",headers={"Cache-Control":"no-store"})
+        except (aiohttp.ClientError,asyncio.TimeoutError):
+            return web.json_response({"error":"diagnostics unavailable"},status=502)
 
 
 async def capture(request):
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
-        async with s.get(f"{_web()}/capture", params={"k": TOKEN}) as r:
-            body = await r.read()
-            return web.Response(body=body, status=r.status,
-                                content_type=r.headers.get("Content-Type", "image/jpeg"))
+    with request.app[OPERATOR].http_permit(request) as lease:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
+            async with s.get(f"{_web()}/capture",params=upstream_params(lease),allow_redirects=False) as r:
+                body=await r.read()
+                return web.Response(body=body,status=r.status,content_type=r.headers.get("Content-Type","image/jpeg").split(";")[0])
 
 
 async def control(request):
-    extra = {key: value for key, value in request.query.items() if key != "k"}
-    extra["k"] = TOKEN
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
-        async with s.get(f"{_web()}/control", params=extra) as r:
-            return web.Response(body=await r.read(), status=r.status,
-                                content_type=r.headers.get("Content-Type", "text/plain"))
+    with request.app[OPERATOR].http_permit(request) as lease:
+        extra={name:request.query[name] for name in ("var","val") if name in request.query}
+        extra.update(upstream_params(lease))
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
+            async with s.get(f"{_web()}/control",params=extra,allow_redirects=False) as r:
+                return web.Response(body=await r.read(),status=r.status,content_type=r.headers.get("Content-Type","text/plain").split(";")[0])
 
 
 def _shots():
@@ -449,20 +414,20 @@ def _shots():
 
 
 async def snap(request):
-    img = request.app["streamhub"].latest
-    if img is None:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
-            async with s.get(f"{_web()}/capture", params={"k": TOKEN}) as r:
-                if r.status != 200 or not r.headers.get("Content-Type", "").startswith("image/jpeg"):
-                    raise web.HTTPServiceUnavailable(text="camera unavailable")
-                img = await r.read()
-    if not (img.startswith(b"\xff\xd8") and img.endswith(b"\xff\xd9")):
-        raise web.HTTPBadGateway(text="invalid JPEG")
-    os.makedirs(SNAP_DIR, exist_ok=True)
-    name = "snap-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3] + ".jpg"
-    with open(os.path.join(SNAP_DIR, name), "wb") as f:
-        f.write(img)
-    return web.json_response({"ok": True, "file": name, "count": len(_shots())})
+    with request.app[OPERATOR].http_permit(request) as lease:
+        img=lease.latest
+        if img is None:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
+                async with s.get(f"{_web()}/capture",params=upstream_params(lease),allow_redirects=False) as r:
+                    if r.status!=200 or not r.headers.get("Content-Type","").startswith("image/jpeg"):
+                        raise web.HTTPServiceUnavailable(text="camera unavailable")
+                    img=await r.read()
+        if not (img.startswith(b"\xff\xd8") and img.endswith(b"\xff\xd9")):
+            raise web.HTTPBadGateway(text="invalid JPEG")
+        os.makedirs(SNAP_DIR,exist_ok=True)
+        name="snap-"+datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]+".jpg"
+        with open(os.path.join(SNAP_DIR,name),"wb") as f:f.write(img)
+        return web.json_response({"ok":True,"file":name,"count":len(_shots())})
 
 
 async def snaps(request):
@@ -507,8 +472,7 @@ def main():
     if not TOKEN:
         raise SystemExit("TANK_TOKEN is required")
     app = web.Application()
-    app["streamhub"] = StreamHub()
-    app["wshub"] = WsHub()
+    app[OPERATOR] = Operator()
     app.router.add_get("/", index)
     app.router.add_get("/stream", stream)
     app.router.add_get("/ws", ws)
@@ -518,8 +482,8 @@ def main():
     app.router.add_get("/snap", snap)
     app.router.add_get("/snaps", snaps)
     app.router.add_get("/snaps/{name}", snapfile)
-    print(f"tank proxy (multiplexed): http://127.0.0.1:{PORT}  ->  tank {TANK}")
-    web.run_app(app, host="127.0.0.1", port=PORT, print=None)
+    print(f"tank proxy (one operator): http://127.0.0.1:{PORT}  ->  tank {TANK}")
+    web.run_app(app, host="127.0.0.1", port=PORT, print=None,access_log=None)
 
 
 if __name__ == "__main__":

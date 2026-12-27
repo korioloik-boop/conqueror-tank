@@ -7,7 +7,7 @@ has been flashed and no hardware has been operated in preparing these changes.
 ## What changed
 
 - Independent ESP32 video capture/send timestamps and frame watchdog, a separate
-  status endpoint (`/health?k=TOKEN` on port 80), repeated camera init attempts,
+  status endpoint (`/health` on port 80 within an admitted session), repeated camera init attempts,
   bounded camera settings, matched framebuffer lifetimes and stream errors that
   close rather than leaving a broken HTTP stream open. Complete ESP restarts are
   a final recovery step when a capture or send cannot progress; restart behavior
@@ -15,24 +15,23 @@ has been flashed and no hardware has been operated in preparing these changes.
 - Browser parses bounded-length MJPEG parts, counts succesfully decoded JPEGs and
   marks/reconnects stalled or broken video. It stops renewing motor motion when
   video, focus, visibility or link is lost. No old command is replayed on reconnect.
-- One active network pilot. Browser and timed CLI send an explicit N121 keepalive
-  when motion is intended; connectivity heartbeats and telemetry cannot renew
-  that lease. ESP and the host proxy enforce separate owner/timeout semantics.
-  The UNO itself expires the drive even if the ESP32 is disconnected or wedged.
-  N100 is an explicit emergency stop from any authenticated client (or anyone on
-  the legacy password-protected hotspot); only the active pilot's departure
-  stops its drive. An inactive spectator leaving does not interrupt the pilot.
+- One admitted cockpit operator; video, HTTP and WS share a document SID.
+  An extra connection cannot issue commands or take over. Browser and timed
+  CLI still send explicit N121 keepalive only when motion is intended;
+  connectivity heartbeats and telemetry cannot renew movement. N100 remains
+  an explicit STOP for the admitted controller. ESP, proxy and independent
+  UNO drive leases remain. See [session lifecycle](SESSION.md).
 - The UNO now initializes and stops with TB6612 STBY low, bounds and
   resynchronizes the UART command parser, and avoids unbounded dynamic serial
   input. Its short lease is checked even during old blocking servo delays.
   N5 camera commands no longer overwrite the motor mode. The ultrasonic wait is
   capped at 12 ms and repeated telemetry uses a 200 ms cache; no echo preserves
-  the existing 150 cm reporting convention for compatibility. Proxy viewers
-  share one distance poll. A missing echo is **not proof** that the way is clear.
+  the existing 150 cm reporting convention for compatibility. The sole proxy viewer
+  uses one distance poll. A missing echo is **not proof** that the way is clear.
 - The MJPEG parser limits header/frame sizes and rejects invalid JPEG markers;
-  a slow subscriber retains at most one waiting frame. Upstream read and
-  downstream write deadlines prevent indefinite stalls. Closed spectators and
-  pilot sockets are cleaned up; the front door closes both forwarding tasks.
+  the sole operator retains at most one waiting frame in the optional proxy.
+  Upstream read and downstream write deadlines remain. Closed control/stream
+  sockets drain before admitting a different session; the front door closes both forwarding tasks.
 - Removed AVR `sprintf` formatting from numeric sensor replies, preserving
   the brace/tag wire format and recovering flash space. The build pins the known
   library versions and size flags.
@@ -54,12 +53,12 @@ private authenticated network, not an unauthenticated public port forward.
 
 ## ESP32 watchdog diagnostics
 
-`/health?k=TOKEN` keeps the video age/error fields and adds `ws_clients`,
+The authenticated, admitted-session `/health` keeps the video age/error fields and adds `ws_clients`,
 `ws_rx_age_ms` (time since the last WebSocket handshake/received frame; zero
 when no tracked WebSocket is connected), and `last_watchdog_reset`. A normal
 control disconnect disarms the network watchdog when its last client leaves;
-the existing pilot/UNO leases remain responsible for motor stop. A silent
-spectator alone is not proof of a fault while the server is making progress.
+the existing pilot/UNO leases remain responsible for motor stop. Session expiry
+is independent of video and HTTP activity.
 
 | Last application watchdog reset | Meaning |
 |---|---|
@@ -116,17 +115,18 @@ settings and no real credentials. Do not publish local ESP binaries with secrets
 ### Tests and what they actually cover
 
 - `tests/test_tankctl.py`: original command formatter/reply/URL unit tests.
-- `tests/test_robustness.py`: eight Python tests, including malformed and split
-  MJPEG parts; one actual aiohttp upstream for multiple subscribers; bounded
-  queues; recovery of a silent but still-open fresh-frame socket; stopped pilot after expiry; active owner only can keepalive; no
-  spectator stop; cleanup through a real loopback LAN proxy; gzip deck equality.
-  The upstream camera is a loopback mock, not real silicon.
+- `tests/test_robustness.py`: malformed and split MJPEG parts, single-operator
+  refusal across direct/proxied connections, control/stream/HTTP ownership,
+  explicit handoff without replay, pilot expiry and gzip deck equality. The
+  camera is a loopback mock, not real silicon.
+- `tests/operator_session.cpp`: production ESP32 session state with a host
+  clock/mutex; admission, drain, legacy exclusion and generation protection.
 - `tests/leases.cpp`: portable tests of the exact lease code included by the
   embedded builds, including timer rollover and expiration not restarting motion.
 - `tests/deck_state.js`: actual inline browser script tested with a small DOM
-  and WebSocket double: no spectator stop, no drive on stale video, pilot
-  renewal, blur stop, stale-video stop, and no replay after reconnect. This is not a real browser
-  rendering a physical camera feed.
+  and WebSocket double: refusal without takeover, no drive on stale video, pilot
+  renewal, blur stop, stale-video stop, and no replay after reconnect. Optional
+  real Chromium smoke uses two tabs and synthetic loopback video, not a physical camera feed.
 - `tests/simavr_uno.c`: actual compiled ATmega328P ELF in **simavr**, virtual
   9600-baud UART messages and D3/STBY output. It tests safe idle startup, explicit
   movement, owner keepalive, telemetry not extending motion, expired lease not

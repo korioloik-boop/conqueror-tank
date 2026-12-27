@@ -29,7 +29,10 @@ class DiagnosticProxyTests(unittest.IsolatedAsyncioTestCase):
         r, port = await serve([web.get("/video-diag", device)])
         self.runners.append(r)
         p.TANK, p.WEB_PORT, p.TOKEN = "127.0.0.1", port, "mock_device_key"
-        r, port = await serve([web.get("/video-diag", p.video_diag), web.get("/", p.index)])
+        operator=p.Operator()
+        self.sid="1"*32
+        lease=operator.claim(self.sid);operator.activate(lease)
+        r, port = await serve([web.get("/video-diag", p.video_diag), web.get("/", p.index)],{p.OPERATOR:operator})
         self.runners.append(r)
         d.UPSTREAM, d.TOKEN = f"http://127.0.0.1:{port}", "mock_front_key"
         r, port = await serve([web.get("/video-diag", d.video_diag), web.get("/", d.index)])
@@ -44,7 +47,7 @@ class DiagnosticProxyTests(unittest.IsolatedAsyncioTestCase):
         p.TANK,p.WEB_PORT,p.TOKEN,d.UPSTREAM,d.TOKEN = self.old
 
     async def get_diag(self, authorized=True):
-        return await self.client.get(self.front + "/video-diag", params={"k": "mock_front_key"} if authorized else {})
+        return await self.client.get(self.front + "/video-diag", params={"sid":self.sid,**({"k":"mock_front_key"} if authorized else {})})
 
     async def test_authorized_read_only_diagnostics(self):
         async with await self.get_diag(False) as r:
@@ -54,7 +57,7 @@ class DiagnosticProxyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r.status, 200)
             self.assertEqual(r.headers.get("Cache-Control"), "no-store")
             self.assertEqual((await r.json())["sent"], 6)
-        self.assertEqual(self.requests, [{"k":"mock_device_key"}])
+        self.assertEqual(self.requests, [{"k":"mock_device_key","sid":self.sid}])
 
     async def test_upstream_failures_are_bounded(self):
         for kind in ("large", "redirect", "missing"):

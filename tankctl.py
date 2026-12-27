@@ -11,6 +11,8 @@ import os
 import re
 import sys
 import urllib.request
+import urllib.parse
+import secrets
 
 DIRS = {"fwd": 1, "back": 2, "left": 3, "right": 4,
         "fl": 5, "bl": 6, "fr": 7, "br": 8, "stop": 9}
@@ -32,23 +34,54 @@ def parse_reply(blob):
     return None, blob.strip("{}")
 
 
-def ws_url(host, token):
-    return f"ws://{host}:82/ws" + (f"?k={token}" if token else "")
+def ws_url(host, token, sid=None):
+    query={"sid":sid or secrets.token_hex(16)}
+    if token:query["k"]=token
+    return f"ws://{host}:82/ws?"+urllib.parse.urlencode(query)
+
+
+class SessionBusy(RuntimeError):
+    pass
 
 
 async def ws_connect(url, tries=4, open_timeout=8):
-    """Open a WS, retrying the handshake a few times. The ESP32 occasionally
-    accepts the TCP connection but is slow to service the upgrade, so a bare
-    single attempt is unreliable; a couple of retries makes it dependable."""
+    """Wait for explicit admission; never replay a command or retry a busy owner."""
     import websockets
-    last = None
-    for i in range(tries):
+    last=None
+    for _ in range(tries):
+        ws=None
         try:
-            return await websockets.connect(url, open_timeout=open_timeout)
+            ws=await websockets.connect(url,open_timeout=open_timeout)
+            status=await asyncio.wait_for(ws.recv(),open_timeout)
+            if status=="{session_busy}":
+                raise SessionBusy("Another cockpit is active; disconnect it before using the CLI.")
+            if status!="{link_up}":
+                raise ConnectionError("Cockpit session not admitted")
+            return ws
+        except SessionBusy:
+            if ws:await ws.close()
+            raise
         except Exception as e:
-            last = e
-            await asyncio.sleep(1.0)
-    raise last
+            last=e
+            if ws:await ws.close()
+            await asyncio.sleep(1)
+    raise RuntimeError("Could not establish cockpit session") from None
+
+
+async def snapshot(url, host, token, sid, filename):
+    # Keep the admitted command socket open during the short HTTP capture.
+    query={"sid":sid}
+    if token:query["k"]=token
+    capture=f"http://{host}/capture?"+urllib.parse.urlencode(query)
+    ws=await ws_connect(url)
+    async with ws:
+        def save():
+            with urllib.request.urlopen(capture,timeout=5) as r:
+                body=r.read(2*1024*1024+1)
+            if len(body)>2*1024*1024 or not (body.startswith(b"\xff\xd8") and body.endswith(b"\xff\xd9")):
+                raise RuntimeError("Invalid snapshot")
+            with open(filename,"wb") as file:file.write(body)
+        await asyncio.to_thread(save)
 
 
 async def ws_send(url, payloads, want_tag=None, timeout=4.0):
@@ -108,7 +141,8 @@ def main(argv=None):
     n = sub.add_parser("snap"); n.add_argument("file")
     r = sub.add_parser("raw"); r.add_argument("json")
     a = ap.parse_args(argv)
-    url = ws_url(a.host, a.token)
+    sid=secrets.token_hex(16)
+    url = ws_url(a.host, a.token, sid)
 
     if a.cmd == "drive":
         asyncio.run(drive_timed(url, DIRS[a.dir], a.ms))
@@ -129,8 +163,7 @@ def main(argv=None):
         reply = asyncio.run(ws_send(url, [build_cmd(21, tag="d", D1=2)], want_tag="d"))
         print(parse_reply(reply)[1] + " cm")
     elif a.cmd == "snap":
-        q = f"?k={a.token}" if a.token else ""
-        urllib.request.urlretrieve(f"http://{a.host}/capture{q}", a.file)
+        asyncio.run(snapshot(url,a.host,a.token,sid,a.file))
         print(a.file)
     elif a.cmd == "raw":
         asyncio.run(ws_send(url, [a.json]))

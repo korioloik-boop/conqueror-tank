@@ -5,8 +5,7 @@
 A WiFi control stack for an ELEGOO Conqueror tracked tank: a live camera feed
 and a browser cockpit you can drive from a phone, a laptop, or a gamepad, over
 your LAN or remotely. Built on top of ELEGOO's stock kit, with a custom ESP32
-camera firmware, a multiplexing video proxy so several people can watch and
-drive at once, and a small control CLI.
+camera firmware, an optional same-origin single-operator proxy, and a small control CLI.
 
 _Photos coming soon. Drop them in `images/` and link them here._
 
@@ -62,11 +61,10 @@ browser / gamepad  ──WiFi──>  proxy stack (host)  ──WiFi──>  ESP
   controls, keyboard shortcuts, snapshots, and full gamepad support with two
   drive modes (see below). The ESP32 serves an embedded copy of it, or you can
   run it through the proxy stack.
-- The **proxy stack** (`tools/`) runs on a host machine. The ESP32 can only
-  hold a couple of stream sockets, so `tank_proxy.py` pulls **one** camera
-  stream and **one** WebSocket from the tank and fans them out to any number of
-  browsers. `deck_server.py` sits in front of it as a token-gated LAN door.
-  Multiple viewers share the connection, but only one active pilot may drive.
+- The **proxy stack** (`tools/`) runs on a host machine for local/HTTPS access.
+  One authenticated cockpit session has one video and one command connection;
+  the proxy does not fan out to spectators. `deck_server.py` provides the token-gated
+  LAN entry. See [exclusive session and reconnection behavior](SESSION.md).
 - `tankctl.py` is a command-line driver for scripting and testing.
 - `tuner/` is a small web tool for tuning the obstacle-avoidance timing.
 
@@ -135,18 +133,18 @@ See [phone setup, status and recovery](WIFI_SETUP.md).
 
 Build the paired UNO firmware with `tools/setup_firmware.sh uno` and `tools/build_firmware.sh uno`. The latter selects tested size-optimization flags. See the [safe commissioning guide](RELIABILITY.md#commissioning) before uploading either firmware.
 
-### 3. The proxy stack (optional, for multi-viewer or remote use)
+### 3. The proxy stack (optional, for same-origin or remote use)
 
 ```
 pip install -r requirements.txt
-python3 tools/tank_proxy.py     # multiplexing proxy, port 8790
+python3 tools/tank_proxy.py     # single-operator proxy, port 8790
 python3 tools/deck_server.py    # token-gated LAN door, port 8791
 ```
 
 Then open the deck from the host. For local development without hardware, run
 `python3 tools/mock_tank.py` to stand up a fake tank.
 
-You can also point a browser at `http://conqueror.local/?k=YOUR_TOKEN` on your LAN, or the hotspot URL if directly connected. The ESP32 serves one live stream at a time; the proxy is recommended for multiple viewers.
+You can also point a browser at `http://conqueror.local/?k=YOUR_TOKEN` on your LAN, or the hotspot URL if directly connected. The ESP32 allows one active cockpit across both access paths. Disconnect it before switching devices; the proxy remains optional for secure-context and remote access.
 
 ## Regenerating the embedded deck
 
