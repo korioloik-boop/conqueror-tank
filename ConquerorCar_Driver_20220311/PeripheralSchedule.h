@@ -33,6 +33,23 @@ inline bool standbyRed(uint32_t phaseMs) {
   return ((phaseMs - 500) / 30) % 2 == 0;
 }
 
+// Preserve the historic numeric telemetry reply, but keep the internal
+// validity/age independent of that sentinel. Sample updates run in foreground.
+struct RangeCache {
+  uint32_t completedAt = 0;
+  uint16_t cm = 0;
+  void publish(uint32_t now, uint16_t measured) {
+    completedAt = now;
+    cm = measured;
+  }
+  uint16_t legacyDistance() const { return cm ? cm : 150; }
+  bool valid(uint32_t now) const {
+    // The slowest regular refresh is 200 ms; never use an indefinitely
+    // cached reading to license autonomous movement.
+    return cm != 0 && uint32_t(now - completedAt) <= 250;
+  }
+};
+
 // Echo timestamps are recorded by a pin-change ISR. Main-loop callers access
 // the volatile object with interrupts briefly masked; this class does no I/O.
 struct EchoCapture {
@@ -62,7 +79,9 @@ struct EchoCapture {
     if (phase == Idle) return false;
     if (phase != Complete && uint32_t(now - start) < WindowUs) return false;
     const uint16_t measured = phase == Complete ? width / 58 : 0;
-    cm = measured > 0 && measured <= 150 ? measured : 150;
+    // Zero is internal invalid/no-return; a measured 150 cm is distinct.
+    // Keep the historical numeric sentinel only at the telemetry boundary.
+    cm = measured > 0 && measured <= 150 ? measured : 0;
     phase = Idle;
     return true;
   }

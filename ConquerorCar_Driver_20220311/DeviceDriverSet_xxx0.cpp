@@ -231,7 +231,7 @@ void DeviceDriverSet_Motor::DeviceDriverSet_Motor_control(boolean direction_A, u
 // exclusively owned by Servo; only echo edges interrupt foreground work.
 static volatile peripheral::EchoCapture echoCapture;
 static peripheral::Periodic pingSchedule;
-static uint16_t echoCm = 150; // stock timeout / out-of-range sentinel
+static peripheral::RangeCache echoResult;
 
 ISR(PCINT0_vect)
 {
@@ -271,11 +271,12 @@ void DeviceDriverSet_ULTRASONIC::Tick()
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
     complete = echoCapture.take(micros(), cm);
   }
-  if (complete) echoCm = cm;
+  if (complete) echoResult.publish(millis(), cm);
 }
 
 bool DeviceDriverSet_ULTRASONIC::Pending() const { return echoCapture.busy(); }
-uint16_t DeviceDriverSet_ULTRASONIC::Distance() const { return echoCm; }
+uint16_t DeviceDriverSet_ULTRASONIC::Distance() const { return echoResult.legacyDistance(); }
+bool DeviceDriverSet_ULTRASONIC::DistanceValid() const { return echoResult.valid(millis()); }
 
 #if _Test_DeviceDriverSet
 void DeviceDriverSet_ULTRASONIC::DeviceDriverSet_ULTRASONIC_Test(void)
