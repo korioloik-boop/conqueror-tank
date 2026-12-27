@@ -56,7 +56,8 @@ browser / gamepad  ──WiFi──>  proxy stack (host)  ──WiFi──>  ESP
   mode), `N21` (rangefinder), plus our `N120` (below).
 - The **ESP32** (`esp32-cam-sta/`) joins your WiFi in station mode, serves the
   cockpit and the camera, and forwards commands to the UNO over `Serial2`
-  (GPIO3 RX / GPIO40 TX at 9600 baud). It exposes HTTP on port 80, the MJPEG
+  (GPIO3 RX / GPIO40 TX at 9600 baud). See [UART rate research](UART_RATE_RESEARCH.md)
+  for the planned measured comparison; no new rate is approved yet. It exposes HTTP on port 80, the MJPEG
   stream on 81, a WebSocket on 82, and a raw TCP command port on 100.
 - The **deck** (`deck/index.html`) is a single-page cockpit: live video, touch
   controls, keyboard shortcuts, snapshots, and full gamepad support with two
