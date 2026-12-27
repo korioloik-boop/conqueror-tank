@@ -149,4 +149,18 @@ static void mixed_workload() {
   assert(w.sent.back().kind==Kind::Stop&&s.metrics().pending==0);
   balanced(s);
 }
-int main() { normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); }
+static void heading_hint_is_a_target_not_a_mode() {
+  State s(stop());Writer w;boot(s,w);
+  const auto assisted=frame(Kind::DriveLatest,120,"{\"N\":120,\"D1\":100,\"D2\":1,\"D3\":100,\"D4\":1,\"G\":1}");
+  submit(s,assisted,1);pump(s,w,2);
+  assert(!strcmp(w.sent.back().bytes,assisted.bytes));
+  submit(s,assisted,3);
+  assert(s.submit(moveA(),4,4).replaced==1); // unassisted identical tracks supersede flag
+  pump(s,w,5);assert(!strcmp(w.sent.back().bytes,moveA().bytes));
+  submit(s,assisted,6);
+  submit(s,stop(),7); // STOP cancels pending assisted target like any other
+  pump(s,w,8);
+  assert(w.sent.back().kind==Kind::Stop && w.priority.back() && !s.metrics().pending);
+  balanced(s);
+}
+int main() { normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); }

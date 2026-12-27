@@ -229,6 +229,33 @@ assert.equal(run('ageP95({bins:[0,0,0,0,0,0]},{bins:[0,3,7,0,0,0]})'),"≤67 ms"
 assert.equal(run('deviceDelta({sample_us:2000,captured:4},{sample_us:1000,captured:1},"captured")'),"—");
 console.log("Cockpit profiles, speed cap, pointer capture, uniform camera target steps, DS4 gates and diagnostic resets passed");
 
+// Explicit per-command heading request. Default off and never inferred from
+// independent equal track targets. Enabling/disabling stops an active drive.
+assert.equal(run("gyroAssistEnabled"),false);
+run('selectedCap=50;drive(1)');
+assert(!("G" in last()));
+element("gyroAssist").checked=true;element("gyroAssist").onchange();
+assert.equal(last().N,100);
+assert.equal(run("pilotIntent"),false);
+run('drive(1)');assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:128,D4:1,G:1});
+run('drive(2)');assert.equal(last().G,1);assert.equal(last().D2,2);
+run('drive(3)');assert(!("G" in last()));
+run('drive(5)');assert(!("G" in last()));
+run('drive(9)');assert.equal(last().N,100);
+run('selectProfile("touch");drive(1)');assert.equal(last().G,1);
+run('selectProfile("gamepad");setGpMode("simplified")');
+gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,0];poll();
+assert.equal(last().G,1);assert.equal(last().D1,255);
+gp.axes=[1,0,0,0];poll();assert(!("G" in last()));
+run('setGpMode("manual")');gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,-1];poll();
+assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:1,D3:255,D4:1});
+element("gyroAssist").checked=false;element("gyroAssist").onchange();
+assert.equal(last().N,100);
+expectNoSend(()=>poll()); // held sticks must be released again
+run('selectProfile("keyboard");drive(1)');assert(!("G" in last()));
+run('halt()');
+console.log("Optional heading assist only on deliberate straight directional commands");
+
 // The second tab's refusal never starts video, sends STOP or retries on its
 // own. Explicit Retry creates a fresh transport for the same document SID.
 run("disconnectSession()");const blocked=sent.length;

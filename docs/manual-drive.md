@@ -22,9 +22,11 @@ cycle. There is deliberately no automatically assumed minimum sustainable PWM,
 and no claim of equal track speed or RPM. Mechanical breakaway friction and
 battery state vary by chassis. The legacy yaw adjustment used to briefly
 clear motor PWM before sampling its IMU, and its minimum limit could also
-produce a nonzero PWM when a manual speed was zero. In manual straight movement,
-the controller now uses equal open-loop PWM requests, just like N120; it does
-not pulse the motor around sensor reads. The existing sensor modes retain their
+produce a nonzero PWM when a manual speed was zero. By default, in manual straight movement,
+the controller uses equal open-loop PWM requests, just like N120; it does
+not pulse the motor around sensor reads. An explicitly opted-in N120
+heading request can use [bounded gyro assistance](manual-heading-assist.md)
+without changing the original ramp or stop behavior. The existing sensor modes retain their
 own movement logic and were not tuned or extended in this change.
 
 ## Verified without hardware

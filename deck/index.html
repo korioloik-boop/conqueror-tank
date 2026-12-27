@@ -195,6 +195,8 @@ input[type=range] {width:100%;accent-color:var(--accent);}
     <section id="speedControls"><h2>Selected drive cap</h2><button id="speedDown" aria-label="Decrease drive cap">−</button> <button id="speedUp" aria-label="Increase drive cap">+</button></section><section><h2>Rangefinder</h2><div id="dist">— cm</div><h2>Lights</h2>
       <div class="sw"><button title="Red" style="background:#e05545" data-rgb="224,85,69"></button><button title="Green" style="background:#4fc37b" data-rgb="79,195,123"></button><button title="Blue" style="background:#4aa3c7" data-rgb="74,163,199"></button><button title="Yellow" style="background:#e0b23c" data-rgb="224,178,60"></button><button title="Off" style="background:#222" data-rgb="0,0,0"></button></div>
       <div class="bright"><button id="brup">LED +</button><button id="brdn">LED −</button></div><a id="shotslink" href="#" target="_blank" rel="noopener">Open shots ↗</a></section>
+    <section><h2>Manual heading assist</h2><label><input id="gyroAssist" type="checkbox"> Use gyro for straight forward/reverse</label>
+      <p>Optional request only; never used in independent tracks or turns. Actual heading and speed are not measured by this UI.</p></section>
     <section><h2>Existing robot modes</h2><div class="modes"><button data-m="0">Standby</button><button data-m="1">Line</button><button data-m="2">Obstacle</button><button data-m="3">Follow</button></div></section>
   </div>
 </details>
@@ -589,7 +591,7 @@ function directionTracks(d,pwm) {
 }
 function drive(d,pwm=capPWM(),analog=false) {
   if(d===9 || !pwm){releaseDrive();return;}
-  const ok=tankDrive(...directionTracks(d,pwm),analog);
+  const ok=tankDrive(...directionTracks(d,pwm),analog,gyroAssistEnabled && (d===1 || d===2));
   if(ok)activeDirection=d;
   document.querySelectorAll("#pad button").forEach(b=>b.classList.toggle("active",ok && Number(b.dataset.d)===d));
 }
@@ -945,6 +947,13 @@ try {if(localStorage.getItem("gpmode")==="manual")gpMode="manual";} catch(_){}
 const gpSel=$("gpmode"),gpToggle=$("gptoggle"),gpHint=$("gphint");
 const GP_TRK_MAX = 255;  // PWM command, not a measured wheel speed
 let tankState = null;                        // last N120 (both-track) bucket sent
+let gyroAssistEnabled = false;              // opt-in per page, never a saved/latched robot mode
+const gyroAssistToggle=$("gyroAssist");
+gyroAssistToggle.checked=false;
+gyroAssistToggle.onchange=()=>{
+  // The option cannot change an active command under the operator's feet.
+  halt();gyroAssistEnabled=gyroAssistToggle.checked===true;
+};
 let activeDirection=9,lastGpDriveAt=-Infinity,gpCommand=0,selectedCap=50,lastWheelAt=-Infinity;
 function capPWM(){return Math.round(selectedCap*255/100);}
 function renderSpeed(){
@@ -988,17 +997,20 @@ function stickToTrack(y) {
 // (dir, speed-bucket) changes, so we do not flood the UNO. The stick->track and
 // direction mapping lives here, so left/right or fwd/back can be recalibrated
 // without another reflash.
-function tankDrive(aSp,aDir,bSp,bDir,analog=false) {
+function tankDrive(aSp,aDir,bSp,bDir,analog=false,assist=false) {
   if(!aSp)aDir=0;if(!bSp)bDir=0;
   if(!aDir&&!bDir){if(pilotIntent || gpCommand)releaseDrive();return false;}
   const bkt=(d,v)=>d===0?"0":d+":"+Math.max(1,Math.round(v/15));
-  const key=analog?bkt(aDir,aSp)+"|"+bkt(bDir,bSp):[aSp,aDir,bSp,bDir].join("|");
+  assist=assist && aSp>0 && aSp===bSp && aDir===bDir && (aDir===1 || aDir===2);
+  const key=(analog?bkt(aDir,aSp)+"|"+bkt(bDir,bSp):[aSp,aDir,bSp,bDir].join("|"))+(assist?"|G":"");
   if(key===tankState && pilotIntent)return true;
   const now=performance.now();
   // Bound rapid analog updates; releasing either profile to neutral bypasses
   // this throttle and stops immediately. The lease timer is independent.
   if(analog && now-lastGpDriveAt<150)return false;
-  if(beginPilot({H:"t",N:120,D1:aSp,D2:aDir,D3:bSp,D4:bDir})){
+  const command={H:"t",N:120,D1:aSp,D2:aDir,D3:bSp,D4:bDir};
+  if(assist)command.G=1;
+  if(beginPilot(command)){
     tankState=key;
     if(analog){lastGpDriveAt=now;gpCommand=Math.max(aSp,bSp);renderSpeed();}
     return true;

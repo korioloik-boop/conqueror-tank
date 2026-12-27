@@ -17,6 +17,7 @@
 #include "RemoteLease.h"
 #include "LightingState.h"
 #include "ManualDriveRamp.h"
+#include "HeadingAssist.h"
 #include "PeripheralSchedule.h"
 
 
@@ -95,6 +96,7 @@ static String lightingAckTag, timedDriveAckTag;
 // The legacy sensor modes keep their existing direct PWM/control logic.
 // Only ordinary manual modes acquire a ramp target.
 static ManualDriveRamp manualDrive;
+static HeadingAssist headingAssist;
 static ConquerorCarFunctionalModel rampMode;
 static bool manualMode()
 {
@@ -104,9 +106,11 @@ static bool manualMode()
          mode == CMD_CarControl_TimeLimit || mode == CMD_CarControl_NoTimeLimit;
 }
 
-static void setMotor(bool da, uint8_t sa, bool db, uint8_t sb, bool enabled)
+static void setMotor(bool da, uint8_t sa, bool db, uint8_t sb, bool enabled,
+                     bool headingRequested = false)
 {
   if (!enabled || (!sa && !sb) || !manualMode()) {
+    headingAssist.clear();
     manualDrive.stop();
     AppMotor.DeviceDriverSet_Motor_control(da, sa, db, sb, enabled && (sa || sb));
     return;
@@ -116,8 +120,10 @@ static void setMotor(bool da, uint8_t sa, bool db, uint8_t sb, bool enabled)
     AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable);
   }
   rampMode = Application_ConquerorCarxxx0.Functional_Mode;
-  manualDrive.target(da ? int16_t(sa) : -int16_t(sa),
-                     db ? int16_t(sb) : -int16_t(sb), millis());
+  const int16_t a = da ? int16_t(sa) : -int16_t(sa);
+  const int16_t b = db ? int16_t(sb) : -int16_t(sb);
+  headingAssist.request(a, b, headingRequested && rampMode == CMD_TankDrive);
+  manualDrive.target(a, b, millis());
 }
 
 
@@ -136,10 +142,21 @@ void ApplicationFunctionSet::ManualMotionTick(void)
 {
   RemoteSafetyTick();
   if (rampMode != Application_ConquerorCarxxx0.Functional_Mode) {
+    headingAssist.clear();
     if (manualDrive.active()) setMotor(direction_just, 0, direction_just, 0, control_disable);
     return;
   }
-  if (manualDrive.tick(millis())) {
+  const uint32_t now = millis();
+  // A derived target must never start a stopped ramp or replace its lease.
+  if (headingAssist.requested() && (!remoteLease.active || !manualDrive.active())) headingAssist.clear();
+  // The main-loop motor tick consumes only a cached estimate. Apply P
+  // steering to the target, not directly to output, preserving ramp limits.
+  if (headingAssist.requested() &&
+      uint32_t(now - manualDrive.last) >= ManualDriveRamp::period_ms) {
+    int16_t a, b;
+    if (headingAssist.targets(now, a, b)) manualDrive.target(a, b, now);
+  }
+  if (manualDrive.tick(now)) {
     const int16_t a = manualDrive.applied_a, b = manualDrive.applied_b;
     AppMotor.DeviceDriverSet_Motor_control(a >= 0, uint8_t(a < 0 ? -a : a),
                                           b >= 0, uint8_t(b < 0 ? -b : b), a || b);
@@ -354,7 +371,7 @@ static void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionC
 */
 void ApplicationFunctionSet::ApplicationFunctionSet_SensorDataUpdate(void)
 {
-  static peripheral::Periodic batterySchedule, lineSchedule;
+  static peripheral::Periodic batterySchedule, lineSchedule, headingSchedule;
   static peripheral::BatteryLow batteryLow;
   const uint32_t now = millis();
 
@@ -383,6 +400,15 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SensorDataUpdate(void)
   if (mode != ObstacleAvoidance_mode)
     AppULTRASONIC.Start(mode == Follow_mode ? 60 : 200);
   AppMPU6050getdata.Tick(mode == Standby_mode || mode == CMD_Programming_mode);
+  // One bounded Wire read at most every 20 ms, only for the current
+  // explicit heading-assist request. No calibration or sensor wait in STOP.
+  if (mode == CMD_TankDrive && headingAssist.sampling() &&
+      headingSchedule.due(millis(), HeadingAssist::samplePeriodMs)) {
+    int32_t rate = 0;
+    const bool valid = AppMPU6050getdata.ReadHeadingRate(rate);
+    headingAssist.sample(valid, rate, millis(),
+                         manualDrive.applied_a, manualDrive.applied_b);
+  }
 }
 /*
   Startup operation requirement：
@@ -1674,10 +1700,13 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
           setMotor(direction_just, 0, direction_just, 0, control_disable);
           break;
         }
+        // Optional per-command gyro assistance. Missing, zero or any value
+        // other than integer 1 is off. Equal tracks alone are never opt-in.
+        const bool gyroRequested = HeadingAssist::optInFlag(doc["G"]);
         setMotor(
             /*direction_A*/ (tank_a_dir == 2) ? direction_back : direction_just, /*speed_A*/ tank_a_speed,
             /*direction_B*/ (tank_b_dir == 2) ? direction_back : direction_just, /*speed_B*/ tank_b_speed,
-            /*controlED*/ control_enable);
+            /*controlED*/ control_enable, gyroRequested);
 #if _is_print
         Serial.print('{' + CommandSerialNumber + "_ok}");
 #endif
