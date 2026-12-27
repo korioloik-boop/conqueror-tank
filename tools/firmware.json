@@ -6,7 +6,6 @@
       "version": "1.8.6",
       "libraries": {
         "FastLED": "3.6.0",
-        "IRremote": "2.8.0",
         "Servo": "1.2.2"
       }
     },

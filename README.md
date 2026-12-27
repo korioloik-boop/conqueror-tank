@@ -161,6 +161,14 @@ The ESP32 serves a gzipped copy of `deck/index.html` from
 tools/embed_deck.sh
 ```
 
+## UNO infrared remote receiver
+
+The handheld infrared remote controller and its IRremote dependency have been
+removed from UNO firmware. The original optical line-following sensors and the
+physical onboard mode button remain, as do the existing UART, browser, CLI and
+rocker command formats. No pin has been repurposed. See [RELIABILITY.md](RELIABILITY.md)
+for the measured change in memory and validation limits.
+
 ## Roadmap
 
 Planned additions (hardware on the way):

@@ -139,11 +139,37 @@ settings and no real credentials. Do not publish local ESP binaries with secrets
 - To regenerate the deployed browser page, run `tools/embed_deck.sh` after
   editing `deck/index.html`. The tests compare the decompressed bytes.
 
-Local verification on Arduino AVR core 1.8.6, FastLED 3.6.0, IRremote 2.8.0,
-Servo 1.2.2, Arduino ESP32 core 3.2.1: UNO 31,236 / 32,256 bytes program storage
-and 1,305 / 2,048 static SRAM. S3 1,051,330 / 3,342,336 program storage and
-53,648 / 327,680 static RAM; WROVER 1,087,402 / 2,097,152 program storage
-and 53,896 / 327,680 static RAM. Static SRAM use is not runtime memory profiling.
+### UNO infrared removal and memory
+
+The handheld IR receiver and remote-key handler are no longer part of the UNO
+firmware. Pin mappings, optical line sensors, the onboard mode button, UART
+command processing and ArduinoJson are unchanged. The IR handset and its
+remote-only line-sensor threshold adjustments are intentionally no longer supported.
+Rebuilds require FastLED 3.6.0 and Servo 1.2.2, not IRremote.
+
+Actual UNO builds with Arduino CLI 1.2.2 and AVR core 1.8.6, using the same
+profile and compilation flags from `tools/firmware.json`. The before build is
+main at `a251bbb`; the after build uses a library folder containing FastLED and
+Servo only (no IRremote):
+
+| Measure (bytes) | Before | After | Saved/added |
+|---|---:|---:|---:|
+| Program storage used (of 32,256) | 31,236 | 26,214 | 5,022 saved |
+| Static SRAM used (of 2,048) | 1,305 | 1,051 | 254 saved |
+| Flash free | 1,020 | 6,042 | 5,022 added |
+| SRAM remaining for stack + heap | 743 | 997 | 254 added |
+
+Static SRAM usage is not runtime memory profiling. The extended stress and
+failure-regression run on the historical `stage1-ir-removal` branch did not
+complete. This change uses the ordinary current-main regression suite, not a
+claim that the historical known failures have been fixed. Issue [#2](https://github.com/korioloik-boop/conqueror-tank/issues/2)
+remains open: long-running runtime memory, fragmentation and stack high-water
+comparison has not been verified. JSON changes are deferred.
+
+Earlier local ESP builds with Arduino ESP32 core 3.2.1: S3 1,051,330 /
+3,342,336 bytes program storage and 53,648 / 327,680 static RAM; WROVER
+1,087,402 / 2,097,152 program storage and 53,896 / 327,680 static RAM. These
+figures predate the later ESP changes.
 
 ## Commissioning
 
