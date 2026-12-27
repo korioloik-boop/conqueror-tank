@@ -456,6 +456,7 @@ static void CMD_Lighting(uint8_t is_LightingSequence, int8_t is_LightingColorVal
     AppRBG_LED.DeviceDriverSet_RBGLED_Color(4, is_LightingColorValue_R, is_LightingColorValue_G, is_LightingColorValue_B);
     break;
   default:
+    AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
     break;
   }
 }
@@ -464,7 +465,7 @@ static void CMD_Lighting(uint8_t is_LightingSequence, int8_t is_LightingColorVal
 void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
 {
   static unsigned long getAnalogue_time = 0;
-  FastLED.clear(true);
+  // Select the real indicator state below, without sending a black frame first.
   if (true == VoltageDetectionStatus) //Act on low power state？
   {
     if ((millis() - getAnalogue_time) > 3000)
@@ -518,6 +519,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
       AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
       break;
     default:
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
       break;
     }
   }
@@ -559,17 +561,13 @@ void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
             }
           }
 
-          // AppRBG_LED.leds[1] = CRGB::Blue;
-          AppRBG_LED.leds[0] = CRGB::Violet;
           FastLED.setBrightness(setBrightness);
-          FastLED.show();
+          AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Violet);
         }
       }
       break;
     case /* constant-expression */ CMD_Programming_mode:
-      /* code */
-      {
-      }
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
       break;
     case /* constant-expression */ TraceBased_mode:
       /* code */
@@ -596,8 +594,13 @@ void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
       }
       break;
     default:
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
       break;
     }
+  }
+  else
+  {
+    AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
   }
 }
 
@@ -1331,7 +1334,7 @@ void ApplicationFunctionSet::LightingTick()
 {
   if (lighting.expire(millis()))
   {
-    if (!VoltageDetectionStatus) FastLED.clear(true);
+    if (!VoltageDetectionStatus) AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
 #if _is_print
     Serial.print('{'); Serial.print(lightingAckTag); Serial.print("_ok}");
 #endif
@@ -1357,8 +1360,7 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
     timedDriveAckTag.remove(0);
     remoteLease.clear();
     ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
-    FastLED.clear(true);
-    AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, NUM_LEDS /*Traversal_Number*/, CRGB::Black);
+    AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
     Application_ConquerorCarxxx0.Motion_Control = stop_it;
     Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
   }
@@ -1369,8 +1371,7 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
     timedDriveAckTag.remove(0);
     remoteLease.clear();
     ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
-    FastLED.clear(true);
-    AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, NUM_LEDS /*Traversal_Number*/, CRGB::Black);
+    AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
     Application_ConquerorCarxxx0.Motion_Control = stop_it;
     Application_ConquerorCarxxx0.Functional_Mode = CMD_Programming_mode;
   }
