@@ -38,9 +38,8 @@ void loop()
   Application_FunctionSet.CMD_CarControlTimeLimit_xxx0();
   Application_FunctionSet.CMD_CarControlNoTimeLimit_xxx0();
   Application_FunctionSet.CMD_MotorControlSpeed_xxx0();
-  Application_FunctionSet.CMD_LightingControlTimeLimit_xxx0();
-  Application_FunctionSet.CMD_LightingControlNoTimeLimit_xxx0();
   Application_FunctionSet.CMD_ClearAllFunctions_xxx0();
   Application_FunctionSet.ManualMotionTick();
   Application_FunctionSet.CameraTick();
+  Application_FunctionSet.LightingTick();
 }

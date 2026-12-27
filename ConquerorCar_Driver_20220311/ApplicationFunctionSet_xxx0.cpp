@@ -15,6 +15,7 @@
 #include "ArduinoJson-v6.11.1.h" //ArduinoJson
 #include "MPU6050_getdata.h"
 #include "RemoteLease.h"
+#include "LightingState.h"
 #include "ManualDriveRamp.h"
 
 
@@ -74,8 +75,6 @@ enum ConquerorCarFunctionalModel
   CMD_CarControl_NoTimeLimit,             /*Car Movement Direction Control Without Time Limit*/
   CMD_MotorControl_Speed,                 /*Motor Speed Control*/
   CMD_ServoControl,                       /*Servo Motor Control*/
-  CMD_LightingControl_TimeLimit,          /*RGB Lighting Control With Time Limit*/
-  CMD_LightingControl_NoTimeLimit,        /*RGB Lighting Control Without Time Limit*/
   CMD_TankDrive,                          /*Independent left/right track drive (custom, N120)*/
 
 };
@@ -86,10 +85,11 @@ struct Application_xxx
   ConquerorCarMotionControl Motion_Control;
   ConquerorCarFunctionalModel Functional_Mode;
   unsigned long CMD_CarControl_Millis;
-  unsigned long CMD_LightingControl_Millis;
 };
 Application_xxx Application_ConquerorCarxxx0;
 static RemoteLease remoteLease;
+static LightingState lighting;
+static String lightingAckTag, timedDriveAckTag;
 
 // The legacy sensor modes keep their existing direct PWM/control logic.
 // Only ordinary manual modes acquire a ramp target.
@@ -523,6 +523,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
   }
   else if (((function_xxx((temp), 500, 3000)) && VoltageDetectionStatus == true) || VoltageDetectionStatus == false)
   {
+    if (lighting.active && !VoltageDetectionStatus) return; // independent custom RGB
     switch (Application_ConquerorCarxxx0.Functional_Mode) //Act on mode control sequence
     {
     case /* constant-expression */ Standby_mode:
@@ -1143,8 +1144,9 @@ void ApplicationFunctionSet::CMD_CarControlTimeLimit_xxx0(uint8_t is_CarDirectio
         {
 
 #if _is_print
-          Serial.print('{' + CommandSerialNumber + "_ok}");
+          Serial.print('{'); Serial.print(timedDriveAckTag); Serial.print("_ok}");
 #endif
+          timedDriveAckTag.remove(0);
           CarControl_return = true;
         }
       }
@@ -1190,8 +1192,9 @@ void ApplicationFunctionSet::CMD_CarControlTimeLimit_xxx0(void)
         {
 
 #if _is_print
-          Serial.print('{' + CommandSerialNumber + "_ok}");
+          Serial.print('{'); Serial.print(timedDriveAckTag); Serial.print("_ok}");
 #endif
+          timedDriveAckTag.remove(0);
           CarControl_return = true;
         }
       }
@@ -1322,139 +1325,22 @@ void ApplicationFunctionSet::CMD_ServoControl_xxx0(void)
     Application_ConquerorCarxxx0.Functional_Mode = CMD_Programming_mode; /*set mode to programming mode<Waiting for the next set of control commands>*/
   }
 }
-/*
-  N7:command
-  CMD mode：<Lighting Control>
-  Time limited：Enter programming mode after the time is over
-*/
-void ApplicationFunctionSet::CMD_LightingControlTimeLimit_xxx0(uint8_t is_LightingSequence, uint8_t is_LightingColorValue_R, uint8_t is_LightingColorValue_G, uint8_t is_LightingColorValue_B,
-                                                               uint32_t is_LightingTimer)
+// N7/N8: render and expire an independent RGB request, without modifying
+// the drive mode, motor/camera targets or the remote-motion lease.
+void ApplicationFunctionSet::LightingTick()
 {
-  static boolean LightingControl = false;
-  static boolean LightingControl_TE = false; //Time stamp
-  static boolean LightingControl_return = false;
-
-  if (Application_ConquerorCarxxx0.Functional_Mode == CMD_LightingControl_TimeLimit) //enter time-limited control mode
+  if (lighting.expire(millis()))
   {
-    LightingControl = true;
-    if (is_LightingTimer != 0) //#1 if the pre-set time is not ... (zero)
-    {
-      if ((millis() - Application_ConquerorCarxxx0.CMD_LightingControl_Millis) > (is_LightingTimer)) //check the timestamp
-      {
-        LightingControl_TE = true;
-        FastLED.clear(true);
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_Programming_mode; /*set mode to programming mode<Waiting for the next set of control commands>*/
-        if (LightingControl_return == false)
-        {
-
+    if (!VoltageDetectionStatus) FastLED.clear(true);
 #if _is_print
-          Serial.print('{' + CommandSerialNumber + "_ok}");
+    Serial.print('{'); Serial.print(lightingAckTag); Serial.print("_ok}");
 #endif
-          LightingControl_return = true;
-        }
-      }
-      else
-      {
-        LightingControl_TE = false; //There still has time left
-        LightingControl_return = false;
-      }
-    }
-    if (LightingControl_TE == false)
-    {
-      CMD_Lighting(is_LightingSequence, is_LightingColorValue_R, is_LightingColorValue_G, is_LightingColorValue_B);
-    }
+    lightingAckTag.remove(0);
   }
-  else
+  else if (lighting.active && !VoltageDetectionStatus)
   {
-    if (LightingControl == true)
-    {
-      LightingControl_return = false;
-      LightingControl = false;
-      Application_ConquerorCarxxx0.CMD_LightingControl_Millis = 0;
-    }
-  }
-}
-void ApplicationFunctionSet::CMD_LightingControlTimeLimit_xxx0(void)
-{
-  static boolean LightingControl = false;
-  static boolean LightingControl_TE = false; //Time stamp
-  static boolean LightingControl_return = false;
-
-  if (Application_ConquerorCarxxx0.Functional_Mode == CMD_LightingControl_TimeLimit) //enter time-limited control mode
-  {
-    LightingControl = true;
-    if (CMD_is_LightingTimer != 0) //#1if the pre-set time is not ... (zero)
-    {
-      if ((millis() - Application_ConquerorCarxxx0.CMD_LightingControl_Millis) > (CMD_is_LightingTimer)) //check the timestamp
-      {
-        LightingControl_TE = true;
-        FastLED.clear(true);
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_Programming_mode; /*set mode to programming mode<Waiting for the next set of control commands>*/
-        if (LightingControl_return == false)
-        {
-
-#if _is_print
-          Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-          LightingControl_return = true;
-        }
-      }
-      else
-      {
-        LightingControl_TE = false; //There still has time left
-        LightingControl_return = false;
-      }
-    }
-    if (LightingControl_TE == false)
-    {
-      CMD_Lighting(CMD_is_LightingSequence, CMD_is_LightingColorValue_R, CMD_is_LightingColorValue_G, CMD_is_LightingColorValue_B);
-    }
-  }
-  else
-  {
-    if (LightingControl == true)
-    {
-      LightingControl_return = false;
-      LightingControl = false;
-      Application_ConquerorCarxxx0.CMD_LightingControl_Millis = 0;
-    }
-  }
-}
-/*
-  N8:command
-  CMD mode：<Lighting control>
-  No time limited
-*/
-void ApplicationFunctionSet::CMD_LightingControlNoTimeLimit_xxx0(uint8_t is_LightingSequence, uint8_t is_LightingColorValue_R, uint8_t is_LightingColorValue_G, uint8_t is_LightingColorValue_B)
-{
-  static boolean LightingControl = false;
-  if (Application_ConquerorCarxxx0.Functional_Mode == CMD_LightingControl_NoTimeLimit) //Enter Lighting Control mode without time-limited
-  {
-    LightingControl = true;
-    CMD_Lighting(is_LightingSequence, is_LightingColorValue_R, is_LightingColorValue_G, is_LightingColorValue_B);
-  }
-  else
-  {
-    if (LightingControl == true)
-    {
-      LightingControl = false;
-    }
-  }
-}
-void ApplicationFunctionSet::CMD_LightingControlNoTimeLimit_xxx0(void)
-{
-  static boolean LightingControl = false;
-  if (Application_ConquerorCarxxx0.Functional_Mode == CMD_LightingControl_NoTimeLimit) //Enter Lighting Control mode without time-limited
-  {
-    LightingControl = true;
-    CMD_Lighting(CMD_is_LightingSequence, CMD_is_LightingColorValue_R, CMD_is_LightingColorValue_G, CMD_is_LightingColorValue_B);
-  }
-  else
-  {
-    if (LightingControl == true)
-    {
-      LightingControl = false;
-    }
+    FastLED.setBrightness(CMD_is_FastLED_setBrightness);
+    CMD_Lighting(lighting.sequence, lighting.red, lighting.green, lighting.blue);
   }
 }
 
@@ -1466,6 +1352,10 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
 {
   if (Application_ConquerorCarxxx0.Functional_Mode == CMD_ClearAllFunctions_Standby_mode) //Command:N100 Clear all functions to enter standby mode
   {
+    lighting.clear();
+    lightingAckTag.remove(0);
+    timedDriveAckTag.remove(0);
+    remoteLease.clear();
     ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
     FastLED.clear(true);
     AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, NUM_LEDS /*Traversal_Number*/, CRGB::Black);
@@ -1474,6 +1364,10 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
   }
   if (Application_ConquerorCarxxx0.Functional_Mode == CMD_ClearAllFunctions_Programming_mode) //Command:N110 Clear all functions and enter programming mode
   {
+    lighting.clear();
+    lightingAckTag.remove(0);
+    timedDriveAckTag.remove(0);
+    remoteLease.clear();
     ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
     FastLED.clear(true);
     AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, NUM_LEDS /*Traversal_Number*/, CRGB::Black);
@@ -1588,7 +1482,6 @@ void ApplicationFunctionSet::CMD_TraceModuleStatus_xxx0(uint8_t is_get)
     }
     */
   }
-  Application_ConquerorCarxxx0.Functional_Mode = CMD_Programming_mode; /*set mode to programming mode<Waiting for the next set of control commands>*/
 }
 
 /* 
@@ -1700,6 +1593,8 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         CMD_is_CarDirection = doc["D1"];
         CMD_is_CarSpeed = doc["D2"];
         CMD_is_CarTimer = doc["T"];
+        if (CMD_is_CarTimer) timedDriveAckTag = CommandSerialNumber;
+        else timedDriveAckTag.remove(0);
         Application_ConquerorCarxxx0.CMD_CarControl_Millis = millis();
 #if _is_print
         //Serial.print('{' + CommandSerialNumber + "_ok}");
@@ -1735,27 +1630,18 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
 #endif
         break;
 
-      case 7:                                                                         /*<Command：N 7> */
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_LightingControl_TimeLimit; /*Lighting control:Time limited mode*/
-
-        CMD_is_LightingSequence = doc["D1"]; //Lighting (Left, front, right, back and center)
-        CMD_is_LightingColorValue_R = doc["D2"];
-        CMD_is_LightingColorValue_G = doc["D3"];
-        CMD_is_LightingColorValue_B = doc["D4"];
-        CMD_is_LightingTimer = doc["T"];
-        Application_ConquerorCarxxx0.CMD_LightingControl_Millis = millis();
-#if _is_print
-        //Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
+      case 7: // Timed RGB request; no motion mode change.
+      {
+        const uint32_t duration = doc["T"];
+        lighting.request(doc["D1"], doc["D2"], doc["D3"], doc["D4"], millis(), duration);
+        if (duration) lightingAckTag = CommandSerialNumber;
+        else lightingAckTag.remove(0);
+      }
         break;
 
-      case 8:                                                                           /*<Command：N 8> */
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_LightingControl_NoTimeLimit; /*Lighting control:No time limited mode*/
-
-        CMD_is_LightingSequence = doc["D1"]; //Lighting (Left, front, right, back and center)
-        CMD_is_LightingColorValue_R = doc["D2"];
-        CMD_is_LightingColorValue_G = doc["D3"];
-        CMD_is_LightingColorValue_B = doc["D4"];
+      case 8: // Persistent RGB request until replaced or explicitly cleared.
+        lighting.request(doc["D1"], doc["D2"], doc["D3"], doc["D4"], millis(), 0);
+        lightingAckTag.remove(0);
 #if _is_print
         Serial.print('{' + CommandSerialNumber + "_ok}");
 #endif
