@@ -24,6 +24,7 @@ public:
   void ApplicationFunctionSet_Tracking(void);           //Line Tracking Mode
   void ApplicationFunctionSet_Obstacle(void);           //Obstacle Avoidance
   void ApplicationFunctionSet_Follow(void);             //Following Mode
+  void CameraTick();
   void ApplicationFunctionSet_Servo(uint8_t Set_Servo); //Servo Control
   void ApplicationFunctionSet_Standby(void);            //Standby Mode
   void ApplicationFunctionSet_KeyCommand(void);         //Mode Switch Button

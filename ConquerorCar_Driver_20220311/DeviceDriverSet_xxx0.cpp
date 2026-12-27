@@ -286,97 +286,39 @@ void DeviceDriverSet_ULTRASONIC::DeviceDriverSet_ULTRASONIC_Test(void)
 #endif
 
 /*Servo*/
+#include "CameraMotion.h"
 
-Servo myservo; // create servo object to control a servo
+static Servo pan_servo, tilt_servo;
+static camera_motion::PanTilt camera_mount;
+
 void DeviceDriverSet_Servo::DeviceDriverSet_Servo_Init(unsigned int Position_angle)
 {
-  myservo.attach(PIN_Servo_z, 500, 2400); //500: 0 degree  2400: 180 degree
-  myservo.attach(PIN_Servo_z);
-  myservo.write(Position_angle); //sets the servo position according to the 90（middle）
-  delay_xxx(500);
-
-  myservo.attach(PIN_Servo_y, 500, 2400); //500: 0 degree  2400: 180 degree
-  myservo.attach(PIN_Servo_y);
-  myservo.write(Position_angle); //sets the servo position according to the 90（middle）
-  delay_xxx(500);
-  myservo.detach();
+  camera_mount.begin(Position_angle, millis());
+  pan_servo.attach(PIN_Servo_z);
+  tilt_servo.attach(PIN_Servo_y);
+  pan_servo.writeMicroseconds(camera_mount.pan.pulse(MIN_PULSE_WIDTH, MAX_PULSE_WIDTH));
+  tilt_servo.writeMicroseconds(camera_mount.tilt.pulse(MIN_PULSE_WIDTH, MAX_PULSE_WIDTH));
 }
-#if _Test_DeviceDriverSet
-void DeviceDriverSet_Servo::DeviceDriverSet_Servo_Test(void)
+
+void DeviceDriverSet_Servo::DeviceDriverSet_Servo_control(int16_t Position_angle)
 {
-  for (;;)
-  {
-    myservo.attach(PIN_Servo_z);
-    myservo.write(180);
-    delay_xxx(500);
-    myservo.write(0);
-    delay_xxx(500);
-  }
-
-  // for (uint8_t i = 0; i < 6; i++)
-  // {
-  //   myservo.write(30 * i);
-  //   delay(500);
-  // }
-  // for (uint8_t i = 6; i > 0; i--)
-  // {
-  //   myservo.write(30 * i);
-  //   delay(500);
-  // }
-
-  // myservo.attach(PIN_Servo_y);
-
-  // for (uint8_t i = 0; i < 6; i++)
-  // {
-  //   myservo.write(30 * i);
-  //   delay(500);
-  // }
-  // for (uint8_t i = 6; i > 0; i--)
-  // {
-  //   myservo.write(30 * i);
-  //   delay(500);
-  // }
+  camera_mount.set(1, Position_angle);
 }
-#endif
 
-/*0.17sec/60degree(4.8v)*/
-void DeviceDriverSet_Servo::DeviceDriverSet_Servo_control(unsigned int Position_angle)
+void DeviceDriverSet_Servo::DeviceDriverSet_Servo_controls(uint8_t Servo, int16_t Position_angle)
 {
-  myservo.attach(PIN_Servo_z);
-  myservo.write(Position_angle);
-  delay_xxx(450);
-  myservo.detach();
+  camera_mount.set(Servo, Position_angle);
 }
-//Servo motor control:Servo motor number and position angle
-void DeviceDriverSet_Servo::DeviceDriverSet_Servo_controls(uint8_t Servo, unsigned int Position_angle)
+
+void DeviceDriverSet_Servo::DeviceDriverSet_Servo_nudge(uint8_t command)
 {
-  if (Servo == 1 || Servo == 3) //Servo_z
-  {
-    if (Position_angle <= 0) //minimum angle control
-    {
-      Position_angle = 0;
-    }
-    if (Position_angle >= 180) //maximum angle control
-    {
-      Position_angle = 180;
-    }
-    myservo.attach(PIN_Servo_z);
-    myservo.write(Position_angle);
-    delay_xxx(500);
-  }
-  if (Servo == 2 || Servo == 3) //Servo_y
-  {
-    if (Position_angle <= 0) //minimum angle control
-    {
-      Position_angle = 0;
-    }
-    if (Position_angle >= 180) //maximum angle control
-    {
-      Position_angle = 180;
-    }
-    myservo.attach(PIN_Servo_y);
-    myservo.write(Position_angle);
-    delay_xxx(500);
-  }
-  myservo.detach();
+  camera_mount.nudge(command);
+}
+
+void DeviceDriverSet_Servo::DeviceDriverSet_Servo_Update()
+{
+  if (!camera_mount.update(millis())) return;
+  // Keep the independent channels attached to hold the last requested angles.
+  pan_servo.writeMicroseconds(camera_mount.pan.pulse(MIN_PULSE_WIDTH, MAX_PULSE_WIDTH));
+  tilt_servo.writeMicroseconds(camera_mount.tilt.pulse(MIN_PULSE_WIDTH, MAX_PULSE_WIDTH));
 }
