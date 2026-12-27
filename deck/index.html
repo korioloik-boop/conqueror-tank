@@ -201,7 +201,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
   </div>
 </details>
 </main>
-<footer><span><strong>CONTROLS</strong><span id="controlsHint">WASD · move | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release</span></span><span><strong>LOCAL WEB UI</strong>Camera indicator = last requested target</span></footer>
+<footer><span><strong>CONTROLS</strong><span id="controlsHint">W/S · drive | Hold A/D · turn | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release</span></span><span><strong>LOCAL WEB UI</strong>Camera indicator = last requested target</span></footer>
 <div id="gpdbg"></div>
 <script>
 "use strict";
@@ -566,7 +566,7 @@ function beginPilot(o) {
 function resetIntent() {
   pilotIntent = false;
   padNeedsNeutral = true;
-  inputSources.keyboard.driveKeys.clear(); clearCameraInput(); releaseMouse();
+  clearKeyboardDrive(); clearCameraInput(); releaseMouse();
   motionState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
@@ -682,7 +682,7 @@ function setServo(axis,val) {
 }
 function centerCamera() {
   if(!canPilot()) return;
-  releaseDrive(); inputSources.keyboard.driveKeys.clear(); clearCameraInput();
+  releaseDrive(); clearKeyboardDrive(); clearCameraInput();
   // No old stick/keyboard/mouse intent may overwrite Center on the next tick.
   padNeedsNeutral=true;
   if(send({H:"t",N:5,D1:3,D2:90})){panVal=tiltVal=90;panKnown=tiltKnown=true;drawTarget();}
@@ -701,7 +701,7 @@ let profile="keyboard", mouseEnabled=false, pointerRequested=false;
 const emptyMouseAxis=()=>({dir:0,until:0,residual:0,eventAt:-Infinity,revision:0,consumed:0});
 const emptyPadLook=()=>({pan:0,tilt:0,sampledAt:-Infinity,consumedAt:-Infinity});
 const inputSources={
-  keyboard:{driveKeys:new Set(),lookKeys:new Set()},
+  keyboard:{driveKeys:new Set(),lookKeys:new Set(),turn:{sign:0,since:0,lastUpdate:-Infinity,settled:true}},
   mouse:{pan:emptyMouseAxis(),tilt:emptyMouseAxis()},
   touch:{pan:null,tilt:null},
   gamepad:emptyPadLook()
@@ -788,7 +788,7 @@ function selectProfile(next, initial=false) {
   document.body.dataset.profile=profile;
   document.querySelectorAll("button[data-profile]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.profile===profile)));
   $("extras").open=profile!=="keyboard";
-  metricText("controlsHint",profile==="keyboard"?"WASD · move | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release":
+  metricText("controlsHint",profile==="keyboard"?"W/S · drive | Hold A/D · turn | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release":
     profile==="gamepad"?"Arcade · Triangle / Circle / Options STOP · Cross snapshot · Square center":"Hold direction to move · release to stop · sliders for camera");
   renderMouse();
 }
@@ -856,8 +856,7 @@ setInterval(cameraTick,CAM_TICK_MS);
 const drivemap={KeyW:"N",KeyA:"W",KeyS:"S",KeyD:"E"};
 const arrows=new Set(["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"]);
 const codeOf=e=>e.code || (/^[wasd]$/i.test(e.key||"")?"Key"+e.key.toUpperCase():e.key);
-// Normalize the vector before choosing one of the existing eight directions.
-// A diagonal does not demand extra magnitude, and opposing keys cancel.
+// Normalize pad direction before the radial control mapping.
 function unitInput(x,y) {
   const length=Math.hypot(x,y);
   return Number.isFinite(length) && length>0?{x:x/length,y:y/length,length}:{x:0,y:0,length:0};
@@ -868,33 +867,100 @@ function octant(input) {
 }
 function readKeyboardSnapshot(){
   const {driveKeys,lookKeys}=inputSources.keyboard;
+  const left=driveKeys.has("W"),right=driveKeys.has("E");
   return {
-    move:unitInput(Number(driveKeys.has("E"))-Number(driveKeys.has("W")),
-        Number(driveKeys.has("S"))-Number(driveKeys.has("N"))),
+    forward:Number(driveKeys.has("N"))-Number(driveKeys.has("S")),
+    turn:Number(right)-Number(left),
+    steering:left||right,
     look:{pan:Number(lookKeys.has("ArrowLeft"))-Number(lookKeys.has("ArrowRight")),
         tilt:Number(lookKeys.has("ArrowDown"))-Number(lookKeys.has("ArrowUp"))}
   };
 }
-function heldDir(){return octant(readKeyboardSnapshot().move);}
-const typing=e=>e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable);
+// Virtual keyboard steering only: a new A/D intent starts at 10% of its
+// available turn amplitude and reaches full amplitude after 300 ms. W/S
+// stays immediate; release, cancellation and reversal do NOT decay an old
+// axis. The UNO remains the only physical motor ramp.
+const KEYBOARD_TURN_RISE_MS=300, KEYBOARD_TURN_START=0.1;
+const KEYBOARD_TURN_SEND_MS=150;
+function clearKeyboardDrive(){
+  const keyboard=inputSources.keyboard;
+  keyboard.driveKeys.clear();
+  Object.assign(keyboard.turn,{sign:0,since:0,lastUpdate:-Infinity,settled:true});
+}
+function keyboardTurnSign(sample){
+  // Preserve the established keyboard reverse (rear-path) steering convention.
+  return sample.turn*(sample.forward<0?-1:1);
+}
+function keyboardDemand(sample,level,pwm=capPWM()){
+  const f=sample.forward,cap=Math.max(0,Math.min(255,Math.round(pwm)))/255;
+  // Limit a moving keyboard turn to the old 3:1 body-vector ratio (2:1
+  // track targets at full turn). A stationary A/D request may pivot.
+  const t=keyboardTurnSign(sample)*level*(f?1/3:1);
+  const norm=f?Math.hypot(f,t):1;
+  return [quantizeDemand(f*cap/norm),quantizeDemand(t*cap/norm)];
+}
+const editable=el=>!!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)||el.isContentEditable);
+const keyboardShortcut=e=>e.ctrlKey||e.metaKey||e.altKey||e.isComposing||
+  ["Control","Meta","Alt","AltGraph"].includes(e.key);
+function cancelKeyboardInput(){
+  const {driveKeys,lookKeys}=inputSources.keyboard;
+  if(profile==="keyboard" && (pilotIntent||driveKeys.size||lookKeys.size||locked()))halt();
+}
+function updateKeyboardMotion(now=performance.now()){
+  if(profile!=="keyboard")return;
+  if(!canPilot()||editable(document.activeElement)){cancelKeyboardInput();return;}
+  if(!selectedCap){clearKeyboardDrive();releaseDrive();return;}
+  const sample=readKeyboardSnapshot(),state=inputSources.keyboard.turn;
+  const sign=keyboardTurnSign(sample);
+  if(sign!==state.sign){state.sign=sign;state.since=now;}
+  const elapsed=Math.max(0,now-state.since);
+  const level=sign?Math.min(1,KEYBOARD_TURN_START+(1-KEYBOARD_TURN_START)*elapsed/KEYBOARD_TURN_RISE_MS):0;
+  state.lastUpdate=now;state.settled=sign===0||level===1;
+  const [f,t]=keyboardDemand(sample,level);
+  if(neutralDemand(f,t)){releaseDrive();return;}
+  // Explicit intent governs heading assistance, even if opposite or very
+  // small steering inputs round to a zero yaw demand.
+  const assist=gyroAssistEnabled && sample.forward!==0 && !sample.steering;
+  // Keys and cap changes bypass analog pacing. Only the time-varying
+  // steering updates below are rate limited. A failed send must not leave
+  // a held input eligible for an unseen restart on a subsequent timer tick.
+  if(!sendMotion(f,t,false,assist))halt(true);
+}
+function keyboardTurnTick(){
+  const keyboard=inputSources.keyboard,state=keyboard.turn;
+  if(profile!=="keyboard"||!keyboard.driveKeys.size)return;
+  if(!canPilot()||editable(document.activeElement)){cancelKeyboardInput();return;}
+  const now=performance.now();
+  if(!state.sign||state.settled||now-state.lastUpdate<KEYBOARD_TURN_SEND_MS)return;
+  updateKeyboardMotion(now); // one latest target, never a burst of catch-up steps
+}
+// Sample cheaply while steering is held; ordinary updates use the existing
+// 150 ms pacing, but actual key edges and STOP are always immediate.
+setInterval(keyboardTurnTick,50);
+document.addEventListener("focusin",e=>{if(editable(e.target))cancelKeyboardInput();},true);
 addEventListener("keydown",e=>{
   if(e.key==="Escape"){halt();return;}
+  // Leave native browser/OS shortcuts and IME input alone. If a keyboard
+  // pilot was active, cancel it and require a fresh unmodified press.
+  if(keyboardShortcut(e)){cancelKeyboardInput();return;}
   if(e.key===" "){e.preventDefault();if(!e.repeat)halt(true);return;}
-  if(typing(e))return;
   if(profile!=="keyboard")return;
-  if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["+","=","-","_"].includes(e.key)) {
+  if(editable(e.target)||editable(document.activeElement)){cancelKeyboardInput();return;}
+  if(["+","=","-","_"].includes(e.key)) {
     e.preventDefault();if(!e.repeat)changeCap(e.key==="-"||e.key==="_"?-1:1);return;
   }
   if(!canPilot())return;
   if(/^p$/i.test(e.key)){e.preventDefault();if(!e.repeat)snap();return;}
-  const k=codeOf(e),dir=drivemap[k];
-  if(dir){e.preventDefault();if(!e.repeat){inputSources.keyboard.driveKeys.add(dir);drive(heldDir());}return;}
+  const k=codeOf(e),dir=drivemap[k],keys=inputSources.keyboard.driveKeys;
+  if(dir){e.preventDefault();if(!e.repeat&&!keys.has(dir)){keys.add(dir);updateKeyboardMotion();}return;}
   if(arrows.has(k) && locked()){e.preventDefault();if(!e.repeat)inputSources.keyboard.lookKeys.add(k);}
 });
 addEventListener("keyup",e=>{
+  if(profile!=="keyboard")return;
+  if(keyboardShortcut(e)||editable(e.target)||editable(document.activeElement)){cancelKeyboardInput();return;}
   const k=codeOf(e),dir=drivemap[k];
   const {driveKeys,lookKeys}=inputSources.keyboard;
-  if(dir && driveKeys.has(dir)){e.preventDefault();driveKeys.delete(dir);drive(heldDir());}
+  if(dir && driveKeys.has(dir)){e.preventDefault();driveKeys.delete(dir);updateKeyboardMotion();}
   if(arrows.has(k))lookKeys.delete(k);
 });
 // ---- LED swatches (N8), brightness (N105), snapshot ----
@@ -972,12 +1038,13 @@ function changeCap(delta){
   const previous=selectedCap;
   selectedCap=Math.max(0,Math.min(100,selectedCap+delta*10));renderSpeed();
   if(previous===selectedCap)return;
-  if(!selectedCap){releaseDrive();inputSources.keyboard.driveKeys.clear();return;} // a cap of zero never latches a pending direction
-  if(pilotIntent&&activeDirection!==9&&canPilot())drive(activeDirection);
+  if(!selectedCap){releaseDrive();clearKeyboardDrive();return;} // a cap of zero never latches a pending direction
+  if(profile==="keyboard"&&pilotIntent&&inputSources.keyboard.driveKeys.size)updateKeyboardMotion();
+  else if(pilotIntent&&activeDirection!==9&&canPilot())drive(activeDirection);
 }
 $("speedDown").onclick=()=>changeCap(-1);$("speedUp").onclick=()=>changeCap(1);
 document.addEventListener("wheel",e=>{
-  if(!locked()||!canPilot()||!e.deltaY||e.ctrlKey||e.metaKey)return;
+  if(!locked()||!canPilot()||!e.deltaY||e.ctrlKey||e.metaKey||e.altKey)return;
   e.preventDefault();
   const t=performance.now();if(t-lastWheelAt<140)return;
   lastWheelAt=t;changeCap(e.deltaY<0?1:-1);

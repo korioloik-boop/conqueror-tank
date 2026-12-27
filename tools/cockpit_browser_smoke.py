@@ -133,6 +133,13 @@ async def main():
           assert any(c.get("N")==5 and c.get("D1")==3 for c in commands[start:])
           await key("w","KeyW",87);await asyncio.sleep(.15)
           assert any(c.get("N")==122 and c.get("D1")==502 for c in commands)
+          start=len(commands)
+          await key("a","KeyA",65);await asyncio.sleep(.45)
+          turns=[c["D2"] for c in commands[start:] if c.get("N")==122 and c.get("D2",0)<0]
+          assert len(turns)>=2 and -159<turns[0]<0 and turns[-1]==-159,turns
+          start=len(commands)
+          await key("a","KeyA",65,True);await asyncio.sleep(.2)
+          assert any(c.get("N")==122 and c["D1"]==502 and c["D2"]==0 for c in commands[start:])
           await key("w","KeyW",87,True);await asyncio.sleep(.15)
           assert any(c.get("N")==100 for c in commands)
           await screenshot("cockpit-desktop-mock.png")
