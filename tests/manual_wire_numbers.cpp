@@ -1,6 +1,7 @@
 // Use the pinned ArduinoJson parser and the actual production validator.
 #define ARDUINOJSON_USE_DOUBLE 0
-#include "../ConquerorCar_Driver_20220311/ArduinoJson-v6.11.1.h"
+#define ARDUINOJSON_USE_LONG_LONG 0
+#include <ArduinoJson-v6.11.1.h>
 #include "../ConquerorCar_Driver_20220311/ManualWireNumber.h"
 #include <cassert>
 
