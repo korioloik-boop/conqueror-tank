@@ -1,5 +1,7 @@
 # Conqueror Tank
 
+**Reliability fork:** see [RELIABILITY.md](RELIABILITY.md) for the changes, paired firmware build instructions, real AVR CPU simulation, and GitHub Actions. This is a hardware-unverified development branch; verify the exact board revision before flashing.
+
 A WiFi control stack for an ELEGOO Conqueror tracked tank: a live camera feed
 and a browser cockpit you can drive from a phone, a laptop, or a gamepad, over
 your LAN or remotely. Built on top of ELEGOO's stock kit, with a custom ESP32
@@ -39,9 +41,7 @@ ELEGOO's docs describe an ESP32-WROVER camera. Newer Conqueror units ship an
 **ESP32-S3** instead. The two differ in USB (the S3 uses native USB-Serial-JTAG
 and enumerates as `/dev/ttyACM*`, the WROVER used a CH340 on `/dev/ttyUSB*`),
 flash layout, and camera pin map. If your board is an S3, build the camera
-firmware for `esp32:esp32:esp32s3` with an 8 MB OTA partition scheme. If you
-have the WROVER, target that instead. Everything above the firmware (the deck,
-the CLI, the serial protocol) is identical either way.
+firmware for `esp32:esp32:esp32s3` with an 8 MB OTA partition scheme. The WROVER target has its own verified pin map (the M5STACK_WIDE profile in ELEGOO’s 2021 official archive). See [hardware profiles](RELIABILITY.md#hardware-profiles) and do not infer module flash/PSRAM size just from the chip name.
 
 ## How it fits together
 
@@ -66,7 +66,7 @@ browser / gamepad  ──WiFi──>  proxy stack (host)  ──WiFi──>  ESP
   hold a couple of stream sockets, so `tank_proxy.py` pulls **one** camera
   stream and **one** WebSocket from the tank and fans them out to any number of
   browsers. `deck_server.py` sits in front of it as a token-gated LAN door.
-  This is what lets two people drive from two devices at the same time.
+  Multiple viewers share the connection, but only one active pilot may drive.
 - `tankctl.py` is a command-line driver for scripting and testing.
 - `tuner/` is a small web tool for tuning the obstacle-avoidance timing.
 
@@ -89,9 +89,7 @@ N120  D1=<A speed 0-255>  D2=<A dir: 0 stop / 1 fwd / 2 back>
 ```
 
 `A` is the right track, `B` is the left track. Both directions set to `1` drive
-the tank straight forward. This is the only change to ELEGOO's firmware;
-everything else (line tracking, obstacle avoidance, follow, the app protocol) is
-untouched and still works.
+the tank straight forward. The reliability fork also adds an independent motor lease on the UNO and other changes described in [RELIABILITY.md](RELIABILITY.md). Physical compatibility remains to be verified.
 
 ### ESP32 camera: a new station-mode firmware
 
@@ -101,12 +99,8 @@ network so the tank is reachable on your LAN (and, with something like Tailscale
 remotely). Notable settings:
 
 - Camera defaults to **VGA at JPEG quality 14** (lighter than the stock
-  SVGA/12) so the MJPEG stream stays smooth over WiFi. The deck can raise the
-  resolution and quality live.
-- **Auto-recovery watchdogs**: a task watchdog reboots on a hard loop freeze
-  (15 s), and a network deadman reboots if a wedged WiFi stack stops passing
-  traffic (20 s). The camera used to occasionally lock up; these bring it back
-  on its own.
+  SVGA/12) so the MJPEG stream stays smooth over WiFi. The camera API can adjust resolution and quality within the allocated frame-buffer limits.
+- **Auto-recovery watchdogs**: independent capture/send deadlines plus the existing task/network watchdogs. Browser decoding and reconnect are separately monitored; no WebSocket heartbeat can mask an expired video deadline.
 - Token-gated API so the tank is not wide open on your network.
 
 ### The cockpit, proxy, and CLI
@@ -138,14 +132,12 @@ The tank comes up on your WiFi as `conqueror.local`.
 
 ### 2. UNO firmware
 
-Open `ConquerorCar_Driver_20220311/` in the Arduino IDE and flash it to the UNO
-R3. If the Arduino IDE cannot find the bundled libraries (FastLED, IRremote),
-install them from the Library Manager or from ELEGOO's kit archive linked above.
+Build the paired UNO firmware with `tools/setup_firmware.sh uno` and `tools/build_firmware.sh uno`. The latter selects tested size-optimization flags. See the [safe commissioning guide](RELIABILITY.md#commissioning) before uploading either firmware.
 
 ### 3. The proxy stack (optional, for multi-viewer or remote use)
 
 ```
-pip install aiohttp
+pip install -r requirements.txt
 python3 tools/tank_proxy.py     # multiplexing proxy, port 8790
 python3 tools/deck_server.py    # token-gated LAN door, port 8791
 ```
@@ -153,9 +145,7 @@ python3 tools/deck_server.py    # token-gated LAN door, port 8791
 Then open the deck from the host. For local development without hardware, run
 `python3 tools/mock_tank.py` to stand up a fake tank.
 
-You can also just point a browser straight at `http://conqueror.local/` and let
-the ESP32 serve the cockpit itself; the proxy stack is only needed when more
-than one or two clients watch the stream at once.
+You can also point a browser at `http://conqueror.local/?k=YOUR_TOKEN` on your LAN, or the hotspot URL if directly connected. The ESP32 serves one live stream at a time; the proxy is recommended for multiple viewers.
 
 ## Regenerating the embedded deck
 

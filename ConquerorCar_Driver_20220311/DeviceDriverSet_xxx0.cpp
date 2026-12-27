@@ -7,6 +7,7 @@
  * @FilePath: 
  */
 #include "DeviceDriverSet_xxx0.h"
+#include "ApplicationFunctionSet_xxx0.h"
 #include "PinChangeInt.h"
 #include <avr/wdt.h>
 
@@ -17,6 +18,7 @@ delay_xxx(uint16_t _ms)
   for (unsigned long i = 0; i < _ms; i++)
   {
     delay(1);
+    Application_FunctionSet.RemoteSafetyTick();
   }
 }
 /*RBG LED*/
@@ -175,6 +177,7 @@ void DeviceDriverSet_Motor::DeviceDriverSet_Motor_Init(void)
   pinMode(PIN_Motor_AIN_1, OUTPUT);
   pinMode(PIN_Motor_BIN_1, OUTPUT);
   pinMode(PIN_Motor_STBY, OUTPUT);
+  digitalWrite(PIN_Motor_STBY, LOW);
 }
 
 #if _Test_DeviceDriverSet
@@ -263,6 +266,8 @@ void DeviceDriverSet_Motor::DeviceDriverSet_Motor_control(boolean direction_A, u
   else
   {
     digitalWrite(PIN_Motor_STBY, LOW);
+    analogWrite(PIN_Motor_PWMA, 0);
+    analogWrite(PIN_Motor_PWMB, 0);
     return;
   }
 }
@@ -283,7 +288,7 @@ void DeviceDriverSet_ULTRASONIC::DeviceDriverSet_ULTRASONIC_Get(uint16_t *ULTRAS
   digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
   digitalWrite(TRIG_PIN, LOW);
-  tempda_x = ((unsigned int)pulseIn(ECHO_PIN, HIGH) / 58);
+  tempda_x = ((unsigned int)pulseIn(ECHO_PIN, HIGH, 12000UL) / 58); // bounded even without echo
   // *ULTRASONIC_Get = tempda_x;
 
   if (tempda_x > 150 || tempda_x == 0) // 0 = no echo (nothing in range); treat as far/clear so open space is not read as an obstacle-at-0cm

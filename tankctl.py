@@ -70,21 +70,25 @@ async def ws_send(url, payloads, want_tag=None, timeout=4.0):
         return await asyncio.wait_for(reader(), timeout)
 
 
-async def drive_timed(url, d1, ms):
-    """Drive direction d1 for ms milliseconds on one held socket, heartbeating
-    each second so the firmware dead-man does not stop us mid-drive, then stop."""
+async def hold_command(url, payload, ms):
+    if ms <= 0:
+        raise ValueError("duration must be positive")
     ws = await ws_connect(url)
     async with ws:
-        await ws.send(build_cmd(102, D1=d1))
-        remaining = ms / 1000
-        while remaining > 0:
-            step = min(1.0, remaining)
-            await asyncio.sleep(step)
-            remaining -= step
-            if remaining > 0:
-                await ws.send("{Heartbeat}")
-        await ws.send(build_cmd(102, D1=9))
+        await ws.send(payload)
+        try:
+            remaining = ms / 1000
+            while remaining > 0:
+                step = min(0.35, remaining)
+                await asyncio.sleep(step)
+                remaining -= step
+                if remaining > 0:
+                    await ws.send(build_cmd(121))
+        finally:
+            await ws.send(build_cmd(100))
 
+async def drive_timed(url, d1, ms):
+    await hold_command(url, build_cmd(102, D1=d1), ms)
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tankctl")
@@ -92,9 +96,9 @@ def main(argv=None):
     ap.add_argument("--token", default=os.environ.get("TANK_TOKEN", ""))
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("drive"); d.add_argument("dir", choices=DIRS)
-    d.add_argument("--ms", type=int, help="drive this long, then stop")
+    d.add_argument("--ms", type=int, default=500, help="drive this long, then stop (default 500 ms)")
     sub.add_parser("stop")
-    m = sub.add_parser("mode"); m.add_argument("name", choices=MODES)
+    m = sub.add_parser("mode"); m.add_argument("name", choices=MODES); m.add_argument("--ms", type=int, default=1000, help="hold mode until duration expires")
     s = sub.add_parser("servo")
     s.add_argument("servo", type=int, choices=[1, 2]); s.add_argument("angle", type=int)
     l = sub.add_parser("led")
@@ -107,16 +111,16 @@ def main(argv=None):
     url = ws_url(a.host, a.token)
 
     if a.cmd == "drive":
-        if a.ms is not None:
-            asyncio.run(drive_timed(url, DIRS[a.dir], a.ms))
-        else:
-            asyncio.run(ws_send(url, [build_cmd(102, D1=DIRS[a.dir])]))
+        asyncio.run(drive_timed(url, DIRS[a.dir], a.ms))
     elif a.cmd == "stop":
         asyncio.run(ws_send(url, [build_cmd(102, D1=9), build_cmd(100)]))
     elif a.cmd == "mode":
         d1 = MODES[a.name]
         blob = build_cmd(100) if d1 is None else build_cmd(101, D1=d1)
-        asyncio.run(ws_send(url, [blob]))
+        if d1 is None:
+            asyncio.run(ws_send(url, [blob]))
+        else:
+            asyncio.run(hold_command(url, blob, a.ms))
     elif a.cmd == "servo":
         asyncio.run(ws_send(url, [build_cmd(5, D1=a.servo, D2=a.angle)]))
     elif a.cmd == "led":

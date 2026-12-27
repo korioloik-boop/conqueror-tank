@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Real AVR CPU simulation against the production sketch ELF, no flashing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+elf="${1:-build/uno/ConquerorCar_Driver_20220311.ino.elf}"
+[[ -f "$elf" ]] || { echo "Build UNO first with tools/build_firmware.sh uno"; exit 2; }
+mkdir -p build/tests
+# Debian/Ubuntu install: libsimavr-dev libsimavrparts1 simavr build-essential.
+# Paths may be overridden for a locally extracted package.
+cc -std=c99 -O2 -I"${SIMAVR_INCLUDE:-/usr/include}" -I"${SIMAVR_INCLUDE:-/usr/include}/simavr" \
+   tests/simavr_uno.c -L"${SIMAVR_LIB:-/usr/lib/x86_64-linux-gnu}" \
+   -Wl,-rpath,"${SIMAVR_LIB:-/usr/lib/x86_64-linux-gnu}" -lsimavrparts -lsimavr -o build/tests/simavr_uno
+timeout 45s build/tests/simavr_uno "$elf"

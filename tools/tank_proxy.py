@@ -21,9 +21,10 @@ Env:
 import asyncio
 import datetime
 import html
+import json
+import time
 import os
 import re
-import socket
 from urllib.parse import quote
 
 import aiohttp
@@ -55,26 +56,13 @@ def _token():
 
 TOKEN = _token()
 
-# Resolve the tank's mDNS name to an IP once and cache it, so rapid reconnects
-# don't hammer/flake on mDNS (which threw "Name or service not known" under load).
-# Cleared on any upstream error so a rebooted tank with a new DHCP lease is picked
-# up on the next attempt.
-_ip = {"v": None}
-
-
+# aiohttp's asynchronous resolver handles hostnames without blocking the
+# event loop (the pilot lease must not depend on synchronous mDNS).
 def _host():
-    if _ip["v"]:
-        return _ip["v"]
-    try:
-        _ip["v"] = socket.gethostbyname(TANK)
-    except OSError:
-        return TANK
-    return _ip["v"]
-
+    return TANK
 
 def _reresolve():
-    _ip["v"] = None
-
+    pass  # sessions are recreated on reconnect, so DNS is resolved again
 
 def _safe(s):
     # Never let the access token reach a log line (aiohttp errors quote the URL).
@@ -96,181 +84,291 @@ def _ws_url():
 
 # ---- MJPEG stream multiplexer ---------------------------------------------
 
+MAX_HEADER = 4096
+MAX_FRAME = 2 * 1024 * 1024
+
 async def _iter_mjpeg(reader):
-    """Yield raw JPEG frames from a multipart/x-mixed-replace stream reader."""
-    buf = b""
+    """Bounded reader of Content-Length MJPEG parts. Corruption forces reconnect."""
+    buf = bytearray()
     while True:
         while b"\r\n\r\n" not in buf:
+            if len(buf) > MAX_HEADER:
+                raise ValueError("MJPEG header too large")
             chunk = await reader.read(8192)
             if not chunk:
                 return
-            buf += chunk
-        head, buf = buf.split(b"\r\n\r\n", 1)
-        m = re.search(rb"Content-Length:\s*(\d+)", head)
+            buf.extend(chunk)
+        i = buf.index(b"\r\n\r\n")
+        if i > MAX_HEADER:
+            raise ValueError("MJPEG header too large")
+        head = bytes(buf[:i])
+        del buf[:i+4]
+        m = re.search(rb"(?im)^Content-Length:\s*(\d+)\s*$", head)
         if not m:
-            continue  # resync on a malformed part header
+            raise ValueError("missing MJPEG frame length")
         n = int(m.group(1))
+        if not 0 < n <= MAX_FRAME:
+            raise ValueError("invalid MJPEG frame length")
         while len(buf) < n:
             chunk = await reader.read(8192)
             if not chunk:
                 return
-            buf += chunk
-        yield buf[:n]
-        buf = buf[n:]
+            buf.extend(chunk)
+        frame = bytes(buf[:n])
+        del buf[:n]
+        if not (frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9")):
+            raise ValueError("invalid JPEG markers")
+        yield frame
 
 
 class StreamHub:
-    """One upstream MJPEG connection to the tank, fanned out to many clients.
-
-    Each client gets its own small queue; a slow client drops old frames (never
-    back-pressures the shared upstream). The upstream runs only while >=1 client
-    is connected, and retries on error.
-    """
-
+    """One upstream, bounded latest-frame queues, explicit client lifecycle."""
     def __init__(self):
-        self.clients = set()   # set[asyncio.Queue]
+        self.clients = set()
         self.task = None
         self.latest = None
 
     def _ensure(self):
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self._run())
+            self.task.add_done_callback(self._done)
+
+    def _done(self, task):
+        if self.task is task:
+            self.task = None
+            self.latest = None
+            if self.clients:
+                self._ensure()
 
     async def _run(self):
-        # sock_read: if the upstream stalls (frames stop but the socket stays
-        # open, e.g. a WiFi brownout) for this long, the read times out and we
-        # reconnect, instead of hanging forever waiting for frames that never come.
-        timeout = aiohttp.ClientTimeout(total=None, sock_read=8, sock_connect=10)
+        timeout = aiohttp.ClientTimeout(total=None, sock_read=6, sock_connect=5)
         while self.clients:
             try:
                 async with aiohttp.ClientSession(timeout=timeout) as s:
                     async with s.get(_stream_url()) as r:
-                        async for frame in _iter_mjpeg(r.content):
+                        r.raise_for_status()
+                        if not r.headers.get("Content-Type", "").lower().startswith("multipart/x-mixed-replace"):
+                            raise ValueError("upstream is not MJPEG")
+                        frames = _iter_mjpeg(r.content)
+                        while self.clients:
+                            try:
+                                frame = await asyncio.wait_for(anext(frames), timeout=6)
+                            except StopAsyncIteration:
+                                break
                             self.latest = frame
                             for q in list(self.clients):
                                 if q.full():
-                                    try:
-                                        q.get_nowait()
-                                    except asyncio.QueueEmpty:
-                                        pass
-                                try:
-                                    q.put_nowait(frame)
-                                except asyncio.QueueFull:
-                                    pass
-                            if not self.clients:
-                                break
+                                    q.get_nowait()
+                                q.put_nowait(frame)
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
                 print("stream hub:", _safe(e))
+            finally:
+                self.latest = None
                 _reresolve()
+                for q in self.clients:
+                    while not q.empty():
+                        q.get_nowait()
             if self.clients:
-                await asyncio.sleep(1)
-        self.task = None
-        self.latest = None
+                await asyncio.sleep(0.5)
 
     async def subscribe(self):
-        q = asyncio.Queue(maxsize=2)
+        q = asyncio.Queue(maxsize=1)
         self.clients.add(q)
         self._ensure()
         return q
 
     def unsubscribe(self, q):
         self.clients.discard(q)
-
+        if not self.clients and self.task:
+            self.task.cancel()
 
 async def _write_frame(resp, frame):
-    await resp.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
-                     % len(frame))
+    await resp.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame))
     await resp.write(frame)
-
 
 async def stream(request):
     hub = request.app["streamhub"]
     q = await hub.subscribe()
     resp = web.StreamResponse(status=200, headers={
         "Content-Type": "multipart/x-mixed-replace;boundary=frame",
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-store",
     })
-    await resp.prepare(request)
     try:
-        if hub.latest is not None:      # show video immediately, before the next frame
-            await _write_frame(resp, hub.latest)
+        await resp.prepare(request)
+        if hub.latest is not None:
+            await asyncio.wait_for(_write_frame(resp, hub.latest), 2)
         while True:
-            await _write_frame(resp, await q.get())
-    except (ConnectionResetError, ConnectionError, asyncio.CancelledError):
-        pass
+            frame = await asyncio.wait_for(q.get(), timeout=7)
+            await asyncio.wait_for(_write_frame(resp, frame), timeout=2)
+    except (ConnectionError, asyncio.TimeoutError):
+        resp.force_close()
     finally:
         hub.unsubscribe(q)
     return resp
 
 
 # ---- WebSocket multiplexer -------------------------------------------------
+MOTION = {1, 2, 3, 4, 101, 102, 120}
+STOP = '{"H":"t","N":100}'
+PILOT_TTL = 1.5
+
+def _command(data):
+    if len(data.encode("utf-8")) > 95:
+        return None
+    try:
+        obj = json.loads(data)
+        return obj if isinstance(obj, dict) and type(obj.get("N")) is int else None
+    except (ValueError, TypeError):
+        return None
+
+def _motion_stop(obj):
+    n = obj["N"]
+    return (n == 102 and obj.get("D1") == 9) or (n == 120 and
+        (obj.get("D1") == 0 or obj.get("D2") == 0) and
+        (obj.get("D3") == 0 or obj.get("D4") == 0))
 
 class WsHub:
-    """One upstream WS to the tank; broadcast tank->clients, forward clients->tank.
-
-    Keeps the upstream alive while >=1 client is connected (with a 1 Hz heartbeat
-    so the camera dead-man does not fire). On ANY client disconnect it sends a
-    stop to the tank: with a single shared upstream the camera can't see an
-    individual browser drop, so a driver whose tab crashes mid-drive would
-    otherwise keep rolling. Stopping on disconnect is the safe choice (a watcher
-    leaving briefly stops motion; the next drive command resumes it).
-    """
-
+    """One upstream WS; only an active pilot may refresh the motion lease."""
     def __init__(self):
-        self.clients = set()   # set[web.WebSocketResponse]
+        self.clients = set()
         self.up = None
         self.task = None
+        self.pilot = None
+        self.pilot_at = 0.0
+        self.lock = asyncio.Lock()
 
     def _ensure(self):
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self._run())
+            self.task.add_done_callback(self._done)
 
-    async def _run(self):
-        while self.clients:
-            session = aiohttp.ClientSession()
-            hb = None
-            try:
-                async with session.ws_connect(_ws_url()) as up:
-                    self.up = up
-                    hb = asyncio.create_task(self._heartbeat(up))
-                    async for msg in up:
-                        if msg.type == aiohttp.WSMsgType.TEXT:
-                            for c in list(self.clients):
-                                try:
-                                    await c.send_str(msg.data)
-                                except Exception:
-                                    pass
-                        elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                            break
-            except Exception as e:
-                print("ws hub:", _safe(e))
-                _reresolve()
-            finally:
-                self.up = None
-                if hb:
-                    hb.cancel()
-                await session.close()
+    def _done(self, task):
+        if self.task is task:
+            self.task = None
+            self.up = None
+            self.pilot = None
             if self.clients:
-                await asyncio.sleep(1)
-        self.task = None
+                self._ensure()
 
-    async def _heartbeat(self, up):
+    async def _notify(self, client, data):
         try:
-            while True:
-                await asyncio.sleep(1)
-                await up.send_str("{Heartbeat}")
-        except asyncio.CancelledError:
-            pass
-        except Exception:
-            pass
-
-    async def send(self, data):
-        up = self.up
-        if up is not None and not up.closed:
+            await asyncio.wait_for(client.send_str(data), 0.35)
+        except (ConnectionError, RuntimeError, asyncio.TimeoutError):
             try:
-                await up.send_str(data)
+                await asyncio.wait_for(client.close(), 0.5)
             except Exception:
                 pass
+
+    async def _broadcast(self, data):
+        await asyncio.gather(*(self._notify(c, data) for c in list(self.clients)))
+
+    async def _run(self):
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=5)
+        while self.clients:
+            tick = None
+            try:
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.ws_connect(_ws_url(), heartbeat=10, max_msg_size=1024) as up:
+                        # Reconnect never replays old moves or retains an old owner.
+                        self.pilot = None
+                        self.up = up
+                        await self._broadcast("{link_up}")
+                        tick = asyncio.create_task(self._tick(up))
+                        try:
+                            async for msg in up:
+                                if msg.type == aiohttp.WSMsgType.TEXT:
+                                    await self._broadcast(msg.data)
+                        finally:
+                            tick.cancel()
+                            await asyncio.gather(tick, return_exceptions=True)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                print("ws hub:", _safe(e))
+            finally:
+                self.up = None
+                self.pilot = None
+                _reresolve()
+                await self._broadcast("{link_down}")
+            if self.clients:
+                await asyncio.sleep(0.5)
+
+    async def _send_locked(self, data):
+        up = self.up
+        if up is None or up.closed:
+            return False
+        try:
+            await asyncio.wait_for(up.send_str(data), 0.5)
+            return True
+        except (ConnectionError, RuntimeError, asyncio.TimeoutError):
+            await up.close()
+            return False
+
+    async def _tick(self, up):
+        next_poll = next_heartbeat = 0.0
+        while self.clients and not up.closed:
+            async with self.lock:
+                now = time.monotonic()
+                if self.pilot is not None and now - self.pilot_at >= PILOT_TTL:
+                    self.pilot = None
+                    await self._send_locked(STOP)
+                # Network heartbeat is not a drive keepalive. One range request
+                # every 700 ms for the whole cockpit, irrespective of viewers.
+                if now >= next_heartbeat:
+                    if not await self._send_locked("{Heartbeat}"):
+                        return
+                    next_heartbeat = now + 1
+                if now >= next_poll:
+                    if not await self._send_locked('{"H":"d","N":21,"D1":2}'):
+                        return
+                    next_poll = now + 0.7
+            await asyncio.sleep(0.1)
+
+    async def send(self, client, data):
+        if data == "{Heartbeat}":
+            return True
+        obj = _command(data)
+        if obj is None:
+            return False
+        n = obj["N"]
+        # The deck uses a single central range poll. Explicit CLI-style
+        # requests with a different tag still get forwarded.
+        if n == 21 and obj.get("H") == "d":
+            return True
+        async with self.lock:
+            now = time.monotonic()
+            if self.pilot is not None and now - self.pilot_at >= PILOT_TTL:
+                self.pilot = None
+                await self._send_locked(STOP)
+            if n == 100:
+                self.pilot = None
+                return await self._send_locked(data)
+            if n == 121:
+                if self.pilot is not client:
+                    return False
+                ok = await self._send_locked(data)
+                if ok:
+                    self.pilot_at = now
+                return ok
+            if n in MOTION:
+                if _motion_stop(obj):
+                    if self.pilot is None:
+                        return True
+                    if self.pilot is not client:
+                        return False
+                    self.pilot = None
+                    return await self._send_locked(STOP)
+                if self.pilot is not None and self.pilot is not client:
+                    return False
+                ok = await self._send_locked(data)
+                if ok:
+                    self.pilot, self.pilot_at = client, now
+                return ok
+            if n not in (21, 22, 23) and self.pilot is not None and self.pilot is not client:
+                return False
+            return await self._send_locked(data)
 
     def subscribe(self, ws):
         self.clients.add(ws)
@@ -278,24 +376,25 @@ class WsHub:
 
     async def unsubscribe(self, ws):
         self.clients.discard(ws)
-        await self.send('{"H":"t","N":100}')  # safety stop on any client drop
-
+        async with self.lock:
+            if self.pilot is ws:
+                self.pilot = None
+                await self._send_locked(STOP)
+            if not self.clients and self.task:
+                self.task.cancel()
 
 async def ws(request):
     hub = request.app["wshub"]
-    client = web.WebSocketResponse()
+    client = web.WebSocketResponse(heartbeat=10, max_msg_size=1024)
     await client.prepare(request)
     hub.subscribe(client)
-    # Let the shared upstream come up (it connects lazily on first subscribe) so
-    # an early command isn't dropped by hub.send() before self.up exists.
-    for _ in range(30):
-        if hub.up is not None:
-            break
-        await asyncio.sleep(0.1)
     try:
+        if hub.up is not None:
+            await hub._notify(client, "{link_up}")
         async for msg in client:
             if msg.type == aiohttp.WSMsgType.TEXT:
-                await hub.send(msg.data)
+                if not await hub.send(client, msg.data):
+                    await hub._notify(client, "{pilot_busy}")
     finally:
         await hub.unsubscribe(client)
     return client
@@ -310,17 +409,18 @@ async def index(request):
 
 
 async def capture(request):
-    async with aiohttp.ClientSession() as s:
-        async with s.get(f"{_web()}/capture?k={TOKEN}") as r:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
+        async with s.get(f"{_web()}/capture", params={"k": TOKEN}) as r:
             body = await r.read()
             return web.Response(body=body, status=r.status,
                                 content_type=r.headers.get("Content-Type", "image/jpeg"))
 
 
 async def control(request):
-    extra = "".join(f"&{k}={v}" for k, v in request.query.items() if k != "k")
-    async with aiohttp.ClientSession() as s:
-        async with s.get(f"{_web()}/control?k={TOKEN}{extra}") as r:
+    extra = {key: value for key, value in request.query.items() if key != "k"}
+    extra["k"] = TOKEN
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
+        async with s.get(f"{_web()}/control", params=extra) as r:
             return web.Response(body=await r.read(), status=r.status,
                                 content_type=r.headers.get("Content-Type", "text/plain"))
 
@@ -331,9 +431,15 @@ def _shots():
 
 
 async def snap(request):
-    async with aiohttp.ClientSession() as s:
-        async with s.get(f"{_web()}/capture?k={TOKEN}") as r:
-            img = await r.read()
+    img = request.app["streamhub"].latest
+    if img is None:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as s:
+            async with s.get(f"{_web()}/capture", params={"k": TOKEN}) as r:
+                if r.status != 200 or not r.headers.get("Content-Type", "").startswith("image/jpeg"):
+                    raise web.HTTPServiceUnavailable(text="camera unavailable")
+                img = await r.read()
+    if not (img.startswith(b"\xff\xd8") and img.endswith(b"\xff\xd9")):
+        raise web.HTTPBadGateway(text="invalid JPEG")
     os.makedirs(SNAP_DIR, exist_ok=True)
     name = "snap-" + datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3] + ".jpg"
     with open(os.path.join(SNAP_DIR, name), "wb") as f:

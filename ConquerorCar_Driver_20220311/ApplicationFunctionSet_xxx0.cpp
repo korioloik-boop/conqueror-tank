@@ -14,6 +14,7 @@
 
 #include "ArduinoJson-v6.11.1.h" //ArduinoJson
 #include "MPU6050_getdata.h"
+#include "RemoteLease.h"
 
 
 #define _is_print 1
@@ -88,6 +89,18 @@ struct Application_xxx
   unsigned long CMD_LightingControl_Millis;
 };
 Application_xxx Application_ConquerorCarxxx0;
+static RemoteLease remoteLease;
+
+// Stop both outputs independently of the link and regardless of current mode.
+void ApplicationFunctionSet::RemoteSafetyTick(void)
+{
+  if (remoteLease.expired(millis())) {
+    remoteLease.clear();
+    AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable);
+    Application_ConquerorCarxxx0.Motion_Control = stop_it;
+    Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
+  }
+}
 
 bool ApplicationFunctionSet_ConquerorCarLeaveTheGround(void);
 void ApplicationFunctionSet_ConquerorCarLinearMotionControl(ConquerorCarMotionControl direction, uint8_t directionRecord, uint8_t speed, uint8_t Kp, uint8_t UpperLimit);
@@ -305,7 +318,7 @@ static void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionC
     /* code */
     directionRecord = 9;
     AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_void, /*speed_A*/ 0,
-                                           /*direction_B*/ direction_void, /*speed_B*/ 0, /*controlED*/ control_enable); //Motor control
+                                           /*direction_B*/ direction_void, /*speed_B*/ 0, /*controlED*/ control_disable); //Motor control
     break;
   default:
     directionRecord = 10;
@@ -1485,7 +1498,14 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
 */
 void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
 {
-  AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm /*out*/); //Ultrasonic data
+  // Read at most once per 200 ms, even if several clients ask for telemetry.
+  static unsigned long updatedAt = 0;
+  static bool measured = false;
+  if (!measured || millis() - updatedAt >= 200) {
+    AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm /*out*/);
+    measured = true;
+    updatedAt = millis();
+  }
   UltrasoundDetectionStatus = function_xxx(UltrasoundData_cm, 0, ObstacleDetection);
   if (1 == is_get) //ultrasonic sensor  is_get Start     true：has obstacle / false: no obstable
   {
@@ -1504,10 +1524,9 @@ void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
   }
   else if (2 == is_get) //ultrasonic sensor is_get data
   {
-    char toString[10];
-    sprintf(toString, "%d", UltrasoundData_cm);
 #if _is_print
-    Serial.print('{' + CommandSerialNumber + '_' + toString + '}');
+    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
+    Serial.print(UltrasoundData_cm); Serial.print('}');
 #endif
   }
 }
@@ -1518,12 +1537,11 @@ void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
 */
 void ApplicationFunctionSet::CMD_TraceModuleStatus_xxx0(uint8_t is_get)
 {
-  char toString[10];
   if (0 == is_get) /*Get left IR sensor status*/
   {
-    sprintf(toString, "%d", TrackingData_L);
 #if _is_print
-    Serial.print('{' + CommandSerialNumber + '_' + toString + '}');
+    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
+    Serial.print(TrackingData_L); Serial.print('}');
 #endif
     /*
     if (true == TrackingDetectionStatus_L)
@@ -1541,9 +1559,9 @@ void ApplicationFunctionSet::CMD_TraceModuleStatus_xxx0(uint8_t is_get)
   }
   else if (1 == is_get) /*Get middle IR sensor status*/
   {
-    sprintf(toString, "%d", TrackingData_M);
 #if _is_print
-    Serial.print('{' + CommandSerialNumber + '_' + toString + '}');
+    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
+    Serial.print(TrackingData_M); Serial.print('}');
 #endif
     /*    if (true == TrackingDetectionStatus_M)
     {
@@ -1560,9 +1578,9 @@ void ApplicationFunctionSet::CMD_TraceModuleStatus_xxx0(uint8_t is_get)
   }
   else if (2 == is_get) /*Get right IR sensor status*/
   {
-    sprintf(toString, "%d", TrackingData_R);
 #if _is_print
-    Serial.print('{' + CommandSerialNumber + '_' + toString + '}');
+    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
+    Serial.print(TrackingData_R); Serial.print('}');
 #endif
 
     /*  if (true == TrackingDetectionStatus_R)
@@ -1729,20 +1747,22 @@ void ApplicationFunctionSet::ApplicationFunctionSet_IRrecv(void)
 /*Data analysis on serial port*/
 void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
 {
-  static String SerialPortData = "";
-  uint8_t c = "";
-  if (Serial.available() > 0)
-  {
-    while (c != '}' && Serial.available() > 0)
-    {
-      // while (Serial.available() == 0)//Forcibly wait for a frame of data to be received
-      //   ;
-      c = Serial.read();
-      SerialPortData += (char)c;
-    }
+  static char SerialPortData[96];
+  static uint8_t used = 0;
+  bool complete = false;
+  while (Serial.available() > 0) {
+    const char c = Serial.read();
+    if (c == '{') { used = 0; SerialPortData[used++] = c; }
+    else if (used && used < sizeof(SerialPortData)-1) {
+      SerialPortData[used++] = c;
+      if (c == '}') { complete = true; break; }
+    } else { used = 0; }
   }
-  if (c == '}') //Data frame tail check
+  if (complete)
   {
+    SerialPortData[used] = 0;
+    used = 0;
+    RemoteSafetyTick();
 #if _Test_print
     Serial.println(SerialPortData);
 #endif
@@ -1760,7 +1780,6 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
     // }
     StaticJsonDocument<200> doc;                                       //Declare a JsonDocument object
     DeserializationError error = deserializeJson(doc, SerialPortData); //Deserialize JSON data from the serial data buffer
-    SerialPortData = "";
     if (error)
     {
       //Serial.println("error:deserializeJson");
@@ -1769,13 +1788,14 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
     else if (!error) //Check if the deserialization is successful
     {
       int control_mode_N = doc["N"];
-      char *temp = doc["H"];
-      CommandSerialNumber = temp; //Get the serial number of the new command
+      const char *temp = doc["H"];
+      CommandSerialNumber = temp ? temp : "t"; //Get the serial number of the new command
 
       /*Please view the following code blocks in conjunction with the Communication protocol for Smart Robot Car.pdf*/
       switch (control_mode_N)
       {
       case 1: /*<Command：N 1> motor control mode */
+        remoteLease.arm(millis());
         Application_ConquerorCarxxx0.Functional_Mode = CMD_MotorControl;
         CMD_is_MotorSelection = doc["D1"];
         CMD_is_MotorSpeed = doc["D2"];
@@ -1787,6 +1807,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         break;
 
       case 2:                                                                    /*<Command：N 2> */
+        remoteLease.arm(millis());
         Application_ConquerorCarxxx0.Functional_Mode = CMD_CarControl_TimeLimit; /*Car movement direction and speed control：Time limited mode*/
         CMD_is_CarDirection = doc["D1"];
         CMD_is_CarSpeed = doc["D2"];
@@ -1798,6 +1819,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         break;
 
       case 3:                                                                      /*<Command：N 3> */
+        remoteLease.arm(millis());
         Application_ConquerorCarxxx0.Functional_Mode = CMD_CarControl_NoTimeLimit; /*Car movement direction and speed control：No time limited mode*/
         CMD_is_CarDirection = doc["D1"];
         CMD_is_CarSpeed = doc["D2"];
@@ -1807,6 +1829,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         break;
 
       case 4:                                                                  /*<Command：N 4> */
+        remoteLease.arm(millis());
         Application_ConquerorCarxxx0.Functional_Mode = CMD_MotorControl_Speed; /*motor control:Control motor speed mode*/
         CMD_is_MotorSpeed_L = doc["D1"];
         CMD_is_MotorSpeed_R = doc["D2"];
@@ -1815,10 +1838,8 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
 #endif
         break;
 
-      case 5:                                                            /*<Command：N 5> */
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_ServoControl; /*servo motor control*/
-        CMD_is_Servo = doc["D1"];
-        CMD_is_Servo_angle = doc["D2"];
+      case 5: // Change camera servo without taking the motor out of its current mode.
+        AppServo.DeviceDriverSet_Servo_controls(doc["D1"], doc["D2"]);
 #if _is_print
         Serial.print('{' + CommandSerialNumber + "_ok}");
 #endif
@@ -1887,15 +1908,31 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
 #endif
         break;
 
+      case 121: // Explicit pilot keepalive. Never restarts a stopped/expired drive.
+        remoteLease.refresh(millis());
+        break;
+
       case 120: /*<Command：N 120> :independent tank drive (custom). Sets BOTH motors in one atomic call so per-track control never fights the shared TB6612 STBY. D1 = A speed(0-255), D2 = A dir(0 stop/1 fwd/2 back), D3 = B speed, D4 = B dir. A = right track, B = left track (both dir 1 = robot forward).*/
       {
+        int as = doc["D1"], ad = doc["D2"], bs = doc["D3"], bd = doc["D4"];
+        if (as < 0 || as > 255 || bs < 0 || bs > 255 ||
+            ad < 0 || ad > 2 || bd < 0 || bd > 2) {
+          remoteLease.clear();
+          Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode;
+          break;
+        }
+        remoteLease.arm(millis());
         Application_ConquerorCarxxx0.Functional_Mode = CMD_TankDrive;
-        uint8_t tank_a_speed = doc["D1"];
-        uint8_t tank_a_dir = doc["D2"];
-        uint8_t tank_b_speed = doc["D3"];
-        uint8_t tank_b_dir = doc["D4"];
+        uint8_t tank_a_speed = as, tank_a_dir = ad, tank_b_speed = bs, tank_b_dir = bd;
         if (tank_a_dir == 0) tank_a_speed = 0; /*dir 0 = stop that track (PWM 0)*/
         if (tank_b_dir == 0) tank_b_speed = 0;
+        if (tank_a_speed == 0 && tank_b_speed == 0) {
+          remoteLease.clear();
+          Application_ConquerorCarxxx0.Motion_Control = stop_it;
+          Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
+          AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable);
+          break;
+        }
         AppMotor.DeviceDriverSet_Motor_control(
             /*direction_A*/ (tank_a_dir == 2) ? direction_back : direction_just, /*speed_A*/ tank_a_speed,
             /*direction_B*/ (tank_b_dir == 2) ? direction_back : direction_just, /*speed_B*/ tank_b_speed,
@@ -1906,6 +1943,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
       }
       break;
       case 100:                                                                            /*<Command：N 100> */
+        remoteLease.clear();
         Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode; /*Clear all function:Enter standby mode*/
 #if _is_print
         Serial.print("{ok}");
@@ -1914,6 +1952,8 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         break;
 
       case 101: /*<Command：N 101> :remote control to switch the car mode*/
+        if (doc["D1"] == 1 || doc["D1"] == 2 || doc["D1"] == 3) remoteLease.arm(millis());
+        else break;
         if (1 == doc["D1"])
         {
           Application_ConquerorCarxxx0.Functional_Mode = TraceBased_mode;
@@ -1965,6 +2005,8 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
       case 102: /*<Command：N 102> :Rocker control mode command*/
         Application_ConquerorCarxxx0.Functional_Mode = Rocker_mode;
         Rocker_temp = doc["D1"];
+        if (Rocker_temp >= 1 && Rocker_temp <= 8) remoteLease.arm(millis());
+        else { remoteLease.clear(); AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable); }
         switch (Rocker_temp)
         {
         case 1:

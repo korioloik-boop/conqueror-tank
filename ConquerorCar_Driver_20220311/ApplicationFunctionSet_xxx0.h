@@ -15,6 +15,7 @@ class ApplicationFunctionSet
 {
 public:
   void ApplicationFunctionSet_Init(void);
+  void RemoteSafetyTick(void);
   void ApplicationFunctionSet_Bootup(void);
   void ApplicationFunctionSet_RGB(void);
   void ApplicationFunctionSet_Expression(void);

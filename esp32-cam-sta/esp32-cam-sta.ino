@@ -14,9 +14,9 @@ void setup() {
   // calls into that stack, so it has to come after the network is up or it
   // locks a not-yet-created tcpip mutex and panics.
   net_init();
-  camera_init();
-  servers_init();
   serial_mux_init();
+  camera_runtime_init();
+  servers_init();
 
   // Task watchdog on the loop task: a hard freeze that stops loop() for
   // WDT_TIMEOUT_MS panic-reboots the chip instead of leaving it wedged until a
