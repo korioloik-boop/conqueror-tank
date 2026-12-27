@@ -43,6 +43,49 @@ motor law or physical speed calibration is added. Analog drive updates and
 directional/slider camera commands are coalesced at roughly 150 ms to avoid
 flooding the 9600-baud UART. A neutral release and STOP bypass that throttle.
 
+### Input snapshots and normalization (#45)
+
+The input organization follows the useful read/update concepts in PlayCanvas's
+[FirstPersonController](https://github.com/playcanvas/engine/blob/c76b6ff5c608484d46be0047803697ef97634b68/scripts/esm/first-person-controller.mjs):
+separate per-device input state, reading a snapshot at the update boundary,
+normalized movement vectors and radial stick dead zones. This is a local
+implementation of those ideas, not a PlayCanvas engine dependency or a copy
+of its controller. Game-character rigid-body, damping and virtual camera
+physics are not suitable here: the UNO remains responsible for its physical
+servo and motor trajectories, with no additional software inertia.
+
+- WASD combines opposing key states into a normalized direction before using
+  the same eight-way track geometry and selected cap. A diagonal does not
+  increase the maximum PWM. Keyboard input is still applied on its normal
+  key events; it is not delayed to a new game update timer.
+- Pointer-lock mouse displacement, arrow-key look intent, pending touch angles
+  and gamepad look intent each retain separate state. The selected profile's
+  existing 150 ms camera tick reads a snapshot once. Arrow direction has
+  priority on the same axis only. The short mouse displacement window and
+  single braking lead from [camera smoothing](CAMERA_MOTION.md#directional-cockpit-waypoint-smoothing-45)
+  remain unchanged; touch still consumes the latest absolute angle.
+- Each standard gamepad poll copies axes and button states before deriving
+  button edges or direction. Simplified drive applies the circular 0.35 dead
+  zone to the left stick, rescales radial magnitude for proportional PWM, and
+  clips diagonals at full strength. The right stick uses the same radial dead
+  zone and an eight-way direction, not magnitude-scaled camera speed; a tiny
+  orthogonal component does not unintentionally activate the other axis.
+  Both active camera axes retain the UNO's fixed per-axis limit of 45°/s.
+- Independent-track mode deliberately retains independent **one-dimensional**
+  vertical stick mapping. Normalizing the two track sticks as one vector
+  would incorrectly reduce both at full forward input. D-pad/shoulder camera
+  directions and all established standard button mappings remain intact.
+  Re-arming requires both stick pairs to return inside their radial dead zone
+  (including combined diagonal displacement), other axes and every button
+  neutral. Stale pad look snapshots are discarded at the neutral gate.
+
+All focus, profile, pointer capture, session loss and STOP handling clears
+pending input as before. No new send timer, increased UART cadence, protocol,
+firmware speed or mechanical calibration is introduced. Host tests exercise
+actual browser handlers, radial boundary/diagonal cases, copied pad snapshots,
+independent axes, STOP/re-arm and the existing camera waypoint sequence. Physical
+controller behavior still requires the owner's ordinary stationary comparison.
+
 Standard DualShock button mapping: **Square/B3 is index 2** (Center); Triangle
 (index 3) stops immediately; Circle and Options are STOP aliases; Cross takes
 a snapshot. Change drive scheme using the explicit on-screen selector.
