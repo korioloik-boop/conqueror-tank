@@ -143,11 +143,10 @@ class DeviceDriverSet_Servo
 {
 public:
   void DeviceDriverSet_Servo_Init(unsigned int Position_angle);
-#if _Test_DeviceDriverSet
-  void DeviceDriverSet_Servo_Test(void);
-#endif
-  void DeviceDriverSet_Servo_control(unsigned int Position_angle);
-  void DeviceDriverSet_Servo_controls(uint8_t Servo, unsigned int Position_angle);
+  void DeviceDriverSet_Servo_control(int16_t Position_angle);
+  void DeviceDriverSet_Servo_controls(uint8_t Servo, int16_t Position_angle);
+  void DeviceDriverSet_Servo_nudge(uint8_t command);
+  void DeviceDriverSet_Servo_Update();
 
 private:
 #define PIN_Servo_z 10

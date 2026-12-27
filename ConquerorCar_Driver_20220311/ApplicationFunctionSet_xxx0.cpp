@@ -803,63 +803,12 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Follow(void)
 /*Servo motor control*/
 void ApplicationFunctionSet::ApplicationFunctionSet_Servo(uint8_t Set_Servo)
 {
-  static int z_angle = 90;
-  static int y_angle = 90;
-  uint8_t is_Servo = Set_Servo; 
+  AppServo.DeviceDriverSet_Servo_nudge(Set_Servo);
+}
 
-  switch (is_Servo)
-  {
-  case 1 ... 2:
-  {
-    if (1 == is_Servo)
-    {
-      y_angle -= 10;
-    }
-    else if (2 == is_Servo)
-    {
-      y_angle += 10;
-    }
-    if (y_angle <= 30) //minimum control
-    {
-      y_angle = 30;
-    }
-    if (y_angle >= 110) //maximum control
-    {
-      y_angle = 110;
-    }
-    AppServo.DeviceDriverSet_Servo_controls(/*uint8_t Servo--y*/ 2, /*unsigned int Position_angle*/ y_angle);
-  }
-  break;
-
-  case 3 ... 4:
-  {
-    if (3 == is_Servo)
-    {
-      z_angle += 10;
-    }
-    else if (4 == is_Servo)
-    {
-      z_angle -= 10;
-    }
-
-    if (z_angle <= 0) //minimum control
-    {
-      z_angle = 0;
-    }
-    if (z_angle >= 180) //maximum control
-    {
-      z_angle = 180;
-    }
-    AppServo.DeviceDriverSet_Servo_controls(/*uint8_t Servo--z*/ 1, /*unsigned int Position_angle*/ z_angle);
-  }
-  break;
-  case 5:
-    AppServo.DeviceDriverSet_Servo_controls(/*uint8_t Servo--y*/ 2, /*unsigned int Position_angle*/ 90);
-    AppServo.DeviceDriverSet_Servo_controls(/*uint8_t Servo--z*/ 1, /*unsigned int Position_angle*/ 90);
-    break;
-  default:
-    break;
-  }
+void ApplicationFunctionSet::CameraTick()
+{
+  AppServo.DeviceDriverSet_Servo_Update();
 }
 /*Standby mode*/
 void ApplicationFunctionSet::ApplicationFunctionSet_Standby(void)
@@ -1839,7 +1788,9 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         break;
 
       case 5: // Change camera servo without taking the motor out of its current mode.
-        AppServo.DeviceDriverSet_Servo_controls(doc["D1"], doc["D2"]);
+        if (!doc["D1"].is<int>() || !doc["D2"].is<int>() ||
+            doc["D1"].as<int>() < 1 || doc["D1"].as<int>() > 3) break;
+        AppServo.DeviceDriverSet_Servo_controls(doc["D1"].as<int>(), doc["D2"].as<int>());
 #if _is_print
         Serial.print('{' + CommandSerialNumber + "_ok}");
 #endif
