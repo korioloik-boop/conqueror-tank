@@ -127,7 +127,8 @@ def compile_board(name, board, dest, dummy):
     sketch = ROOT / board["sketch"]
     if board["core"] == "esp32" and not dummy:
         secrets = sketch / "secrets.h"
-        if not secrets.is_file() or secrets.read_bytes() == (sketch / "secrets.example.h").read_bytes():
+        template = (sketch / "secrets.example.h").read_text(encoding="utf-8").strip()
+        if not secrets.is_file() or secrets.read_text(encoding="utf-8-sig").strip() == template:
             raise Problem("Create and edit local esp32-cam-sta/secrets.h first, or use --dummy to compile only.")
     installed = versions(board)
     commit, dirty = source_version()
@@ -246,6 +247,8 @@ def main():
         release, _ = latest(owned_root(a.out, create=False), name, board)
         print(release / filenames(board)[1])
         return
+    if cmd == "upload" and (a.dummy or os.environ.get("CI", "").lower() == "true"):
+        raise Problem("Upload is disabled in CI or with dummy settings. No serial port was opened.")
     require_cli()
     if cmd == "setup":
         install(board)

@@ -111,6 +111,20 @@ class Workflow(unittest.TestCase):
         with self.assertRaisesRegex(fw.Problem, "profile mismatch"):
             self.upload("COM5")
 
+    def test_no_upload_in_ci_or_with_explicit_dummy_flag(self):
+        for cli_args, env in [(["--dummy"], {}), ([], {"CI": "true"})]:
+            with self.subTest(env=env, args=cli_args), patch.dict(fw.os.environ, env, clear=True), \
+                    patch.object(fw.sys, "argv", ["firmware.py", "upload", "s3", "--port", "COM5", *cli_args]):
+                with self.assertRaisesRegex(fw.Problem, "Upload is disabled"):
+                    fw.main()
+        self.run.assert_not_called()
+
+    def test_unchanged_template_with_different_line_endings_is_not_deployable(self):
+        (self.sketch / "secrets.h").write_bytes(b"dummy\r\n")
+        with self.assertRaisesRegex(fw.Problem, "secrets.h"):
+            self.build()
+        self.run.assert_not_called()
+
     def test_setup_uses_exact_versions_and_never_uploads(self):
         with patch.object(fw, "run") as runner:
             fw.install(fw.TARGETS["uno"])
