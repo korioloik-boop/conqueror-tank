@@ -546,16 +546,17 @@ const gpSel = document.getElementById("gpmode");
 const gpToggle = document.getElementById("gptoggle");
 const gpHint = document.getElementById("gphint");
 
-const GP_TRK_MIN = 150, GP_TRK_MAX = 255;   // PWM: below ~150 a track can stall
+const GP_TRK_MAX = 255;  // PWM command, not a measured wheel speed
 let tankState = null;                        // last N120 (both-track) bucket sent
 
 // Map a stick Y (up = negative) to a track's [speed, dir]: deadzone -> stop,
-// else scale |Y| into 150-255 with dir 1 = forward (stick up), 2 = reverse.
+// then scale continuously from zero; actual minimum sustainable PWM is not calibrated.
 function stickToTrack(y) {
-  if (Math.abs(y) < GP_DZ) return [0, 0];
+  if (!Number.isFinite(y) || Math.abs(y) <= GP_DZ) return [0, 0];
   const dir = y < 0 ? 1 : 2;
   const t = (Math.min(1, Math.abs(y)) - GP_DZ) / (1 - GP_DZ);
-  return [Math.round(GP_TRK_MIN + t * (GP_TRK_MAX - GP_TRK_MIN)), dir];
+  const speed = Math.round(t * GP_TRK_MAX);
+  return [speed, speed ? dir : 0];
 }
 
 // Drive both tracks in ONE atomic N120 command (custom firmware): the UNO sets

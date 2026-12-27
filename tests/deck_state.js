@@ -72,3 +72,19 @@ run('displayFrame(jpegTest,videoEpoch); feed.onload(); document.hidden=true');
 raf.pop()();
 assert.equal(run('vd.presented'),1,'hidden and obsolete epochs do not count as presentation');
 console.log('Viewer counters: receive, busy, invalid, decode error, coalescing, hidden and stale epoch checked');
+
+// Exercise the deployed manual-stick mapper without assuming a real motor
+// starts spinning at a particular PWM.
+function track(y) {
+  return JSON.parse(vm.runInContext('JSON.stringify(stickToTrack(' + y + '))', c));
+}
+assert.deepEqual(track(0.35), [0,0]);
+assert.deepEqual(track(-0.35), [0,0]);
+assert.deepEqual(track(0.351), [0,0]);
+assert.deepEqual(track(0.36), [4,2]);
+assert.deepEqual(track(-0.36), [4,1]);
+assert.deepEqual(track(2), [255,2]);
+assert.deepEqual(track(-1), [255,1]);
+assert.deepEqual(track('NaN'), [0,0]);
+for(let i=36;i<=100;i++) assert(track(i/100)[0] >= track((i-1)/100)[0]);
+console.log('Manual stick mapping: monotonic and continuous at deadzone');

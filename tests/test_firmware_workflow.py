@@ -139,4 +139,5 @@ class Workflow(unittest.TestCase):
             core = fw.CONFIG["cores"]["uno"]
             self.assertIn(f"{core['id']}@{core['version']}", calls[1])
             self.assertEqual(calls[-1][3:], [f"{k}@{v}" for k, v in core["libraries"].items()])
+            self.assertNotIn("IRremote", core["libraries"], "handheld IR dependency was removed")
             self.assertNotIn("upload", [c[1] for c in calls])

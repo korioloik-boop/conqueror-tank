@@ -16,6 +16,7 @@ class ApplicationFunctionSet
 public:
   void ApplicationFunctionSet_Init(void);
   void RemoteSafetyTick(void);
+  void ManualMotionTick(void);
   void ApplicationFunctionSet_Bootup(void);
   void ApplicationFunctionSet_RGB(void);
   void ApplicationFunctionSet_Expression(void);
@@ -29,7 +30,6 @@ public:
   void ApplicationFunctionSet_KeyCommand(void);         //Mode Switch Button
   void ApplicationFunctionSet_SensorDataUpdate(void);   //Sensor Data Update
   void ApplicationFunctionSet_SerialPortDataAnalysis(void);
-  void ApplicationFunctionSet_IRrecv(void);
 
 public: /*CMD*/
   void CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get);
