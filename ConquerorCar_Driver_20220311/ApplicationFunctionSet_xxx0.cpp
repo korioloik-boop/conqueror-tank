@@ -15,6 +15,7 @@
 #include "ArduinoJson-v6.11.1.h" //ArduinoJson
 #include "MPU6050_getdata.h"
 #include "RemoteLease.h"
+#include "ManualDriveRamp.h"
 
 
 #define _is_print 1
@@ -91,14 +92,57 @@ struct Application_xxx
 Application_xxx Application_ConquerorCarxxx0;
 static RemoteLease remoteLease;
 
+// The legacy sensor modes keep their existing direct PWM/control logic.
+// Only ordinary manual modes acquire a ramp target.
+static ManualDriveRamp manualDrive;
+static ConquerorCarFunctionalModel rampMode;
+static bool manualMode()
+{
+  const auto mode = Application_ConquerorCarxxx0.Functional_Mode;
+  return mode == Rocker_mode || mode == CMD_TankDrive ||
+         mode == CMD_MotorControl || mode == CMD_MotorControl_Speed ||
+         mode == CMD_CarControl_TimeLimit || mode == CMD_CarControl_NoTimeLimit;
+}
+
+static void setMotor(bool da, uint8_t sa, bool db, uint8_t sb, bool enabled)
+{
+  if (!enabled || (!sa && !sb) || !manualMode()) {
+    manualDrive.stop();
+    AppMotor.DeviceDriverSet_Motor_control(da, sa, db, sb, enabled && (sa || sb));
+    return;
+  }
+  if (!manualDrive.active()) {
+    // Drop any previous non-manual output before starting a ramp at zero.
+    AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable);
+  }
+  rampMode = Application_ConquerorCarxxx0.Functional_Mode;
+  manualDrive.target(da ? int16_t(sa) : -int16_t(sa),
+                     db ? int16_t(sb) : -int16_t(sb), millis());
+}
+
+
 // Stop both outputs independently of the link and regardless of current mode.
 void ApplicationFunctionSet::RemoteSafetyTick(void)
 {
   if (remoteLease.expired(millis())) {
     remoteLease.clear();
-    AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable);
+    setMotor(direction_just, 0, direction_just, 0, control_disable);
     Application_ConquerorCarxxx0.Motion_Control = stop_it;
     Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
+  }
+}
+
+void ApplicationFunctionSet::ManualMotionTick(void)
+{
+  RemoteSafetyTick();
+  if (rampMode != Application_ConquerorCarxxx0.Functional_Mode) {
+    if (manualDrive.active()) setMotor(direction_just, 0, direction_just, 0, control_disable);
+    return;
+  }
+  if (manualDrive.tick(millis())) {
+    const int16_t a = manualDrive.applied_a, b = manualDrive.applied_b;
+    AppMotor.DeviceDriverSet_Motor_control(a >= 0, uint8_t(a < 0 ? -a : a),
+                                          b >= 0, uint8_t(b < 0 ? -b : b), a || b);
   }
 }
 
@@ -163,7 +207,7 @@ static void ApplicationFunctionSet_ConquerorCarLinearMotionControl(ConquerorCarM
 
   if (en != directionRecord || millis() - is_time > 10)
   {
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_void, /*speed_A*/ 0,
+    setMotor(/*direction_A*/ direction_void, /*speed_A*/ 0,
                                             /*direction_B*/ direction_void, /*speed_B*/ 0, /*controlED*/ control_enable); //Motor control
     AppMPU6050getdata.MPU6050_dveGetEulerAngles(&Yaw);
 
@@ -198,12 +242,12 @@ static void ApplicationFunctionSet_ConquerorCarLinearMotionControl(ConquerorCarM
 
   if (direction == Forward) //Forward
   {
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ R,
+    setMotor(/*direction_A*/ direction_just, /*speed_A*/ R,
                                            /*direction_B*/ direction_just, /*speed_B*/ L, /*controlED*/ control_enable);
   }
   else if (direction == Backward) //Backward
   {
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ L,
+    setMotor(/*direction_A*/ direction_back, /*speed_A*/ L,
                                            /*direction_B*/ direction_back, /*speed_B*/ R, /*controlED*/ control_enable);
   }
 }
@@ -252,9 +296,9 @@ static void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionC
   case /* constant-expression */
       Forward:
     /* code */
-    if (Application_ConquerorCarxxx0.Functional_Mode == TraceBased_mode)
+    if (manualMode() || Application_ConquerorCarxxx0.Functional_Mode == TraceBased_mode)
     {
-      AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ speed,
+      setMotor(/*direction_A*/ direction_just, /*speed_A*/ speed,
                                              /*direction_B*/ direction_just, /*speed_B*/ speed, /*controlED*/ control_enable); //Motor control
     }
     else
@@ -266,9 +310,9 @@ static void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionC
     break;
   case /* constant-expression */ Backward:
     /* code */
-    if (Application_ConquerorCarxxx0.Functional_Mode == TraceBased_mode)
+    if (manualMode() || Application_ConquerorCarxxx0.Functional_Mode == TraceBased_mode)
     {
-      AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ speed,
+      setMotor(/*direction_A*/ direction_back, /*speed_A*/ speed,
                                              /*direction_B*/ direction_back, /*speed_B*/ speed, /*controlED*/ control_enable); //Motor control
     }
     else
@@ -281,43 +325,43 @@ static void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionC
   case /* constant-expression */ Left:
     /* code */
     directionRecord = 3;
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ speed,
+    setMotor(/*direction_A*/ direction_just, /*speed_A*/ speed,
                                            /*direction_B*/ direction_back, /*speed_B*/ speed, /*controlED*/ control_enable); //Motor control
     break;
   case /* constant-expression */ Right:
     /* code */
     directionRecord = 4;
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ speed,
+    setMotor(/*direction_A*/ direction_back, /*speed_A*/ speed,
                                            /*direction_B*/ direction_just, /*speed_B*/ speed, /*controlED*/ control_enable); //Motor control
     break;
   case /* constant-expression */ LeftForward:
     /* code */
     directionRecord = 5;
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ speed,
+    setMotor(/*direction_A*/ direction_just, /*speed_A*/ speed,
                                            /*direction_B*/ direction_just, /*speed_B*/ speed / 2, /*controlED*/ control_enable); //Motor control
     break;
   case /* constant-expression */ LeftBackward:
     /* code */
     directionRecord = 6;
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ speed,
+    setMotor(/*direction_A*/ direction_back, /*speed_A*/ speed,
                                            /*direction_B*/ direction_back, /*speed_B*/ speed / 2, /*controlED*/ control_enable); //Motor control
     break;
   case /* constant-expression */ RightForward:
     /* code */
     directionRecord = 7;
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ speed / 2,
+    setMotor(/*direction_A*/ direction_just, /*speed_A*/ speed / 2,
                                            /*direction_B*/ direction_just, /*speed_B*/ speed, /*controlED*/ control_enable); //Motor control
     break;
   case /* constant-expression */ RightBackward:
     /* code */
     directionRecord = 8;
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ speed / 2,
+    setMotor(/*direction_A*/ direction_back, /*speed_A*/ speed / 2,
                                            /*direction_B*/ direction_back, /*speed_B*/ speed, /*controlED*/ control_enable); //Motor control
     break;
   case /* constant-expression */ stop_it:
     /* code */
     directionRecord = 9;
-    AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_void, /*speed_A*/ 0,
+    setMotor(/*direction_A*/ direction_void, /*speed_A*/ 0,
                                            /*direction_B*/ direction_void, /*speed_B*/ 0, /*controlED*/ control_disable); //Motor control
     break;
   default:
@@ -938,13 +982,13 @@ void ApplicationFunctionSet::CMD_MotorControl_xxx0(uint8_t is_MotorSelection, ui
         is_MotorSpeed_B = is_MotorSpeed;
         if (1 == is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_just, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
         else if (2 == is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_back, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
@@ -959,13 +1003,13 @@ void ApplicationFunctionSet::CMD_MotorControl_xxx0(uint8_t is_MotorSelection, ui
         is_MotorSpeed_A = is_MotorSpeed;
         if (1 == is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_void, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
         else if (2 == is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_void, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
@@ -980,13 +1024,13 @@ void ApplicationFunctionSet::CMD_MotorControl_xxx0(uint8_t is_MotorSelection, ui
         is_MotorSpeed_B = is_MotorSpeed;
         if (1 == is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_just, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
         else if (2 == is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_back, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
@@ -1033,13 +1077,13 @@ void ApplicationFunctionSet::CMD_MotorControl_xxx0(void)
         is_MotorSpeed_B = CMD_is_MotorSpeed;
         if (1 == CMD_is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_just, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
         else if (2 == CMD_is_MotorDirection)
         { //turn backward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_back, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
@@ -1054,13 +1098,13 @@ void ApplicationFunctionSet::CMD_MotorControl_xxx0(void)
         is_MotorSpeed_A = CMD_is_MotorSpeed;
         if (1 == CMD_is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_just, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_void, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
         else if (2 == CMD_is_MotorDirection)
         { //turn backward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_back, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_void, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
@@ -1075,13 +1119,13 @@ void ApplicationFunctionSet::CMD_MotorControl_xxx0(void)
         is_MotorSpeed_B = CMD_is_MotorSpeed;
         if (1 == CMD_is_MotorDirection)
         { //turn forward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_just, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
         else if (2 == CMD_is_MotorDirection)
         { //turn backward
-          AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
+          setMotor(/*direction_A*/ direction_void, /*speed_A*/ is_MotorSpeed_A,
                                                  /*direction_B*/ direction_back, /*speed_B*/ is_MotorSpeed_B,
                                                  /*controlED*/ control_enable); //Motor control
         }
@@ -1280,7 +1324,7 @@ void ApplicationFunctionSet::CMD_MotorControlSpeed_xxx0(uint8_t is_Speed_L, uint
     }
     else
     {
-      AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ is_Speed_L,
+      setMotor(/*direction_A*/ direction_just, /*speed_A*/ is_Speed_L,
                                              /*direction_B*/ direction_just, /*speed_B*/ is_Speed_R,
                                              /*controlED*/ control_enable); //Motor control
     }
@@ -1305,7 +1349,7 @@ void ApplicationFunctionSet::CMD_MotorControlSpeed_xxx0(void)
     }
     else
     {
-      AppMotor.DeviceDriverSet_Motor_control(/*direction_A*/ direction_just, /*speed_A*/ CMD_is_MotorSpeed_L,
+      setMotor(/*direction_A*/ direction_just, /*speed_A*/ CMD_is_MotorSpeed_L,
                                              /*direction_B*/ direction_just, /*speed_B*/ CMD_is_MotorSpeed_R,
                                              /*controlED*/ control_enable); //Motor control
     }
@@ -1918,6 +1962,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         if (as < 0 || as > 255 || bs < 0 || bs > 255 ||
             ad < 0 || ad > 2 || bd < 0 || bd > 2) {
           remoteLease.clear();
+          setMotor(direction_just, 0, direction_just, 0, control_disable);
           Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode;
           break;
         }
@@ -1930,10 +1975,10 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
           remoteLease.clear();
           Application_ConquerorCarxxx0.Motion_Control = stop_it;
           Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
-          AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable);
+          setMotor(direction_just, 0, direction_just, 0, control_disable);
           break;
         }
-        AppMotor.DeviceDriverSet_Motor_control(
+        setMotor(
             /*direction_A*/ (tank_a_dir == 2) ? direction_back : direction_just, /*speed_A*/ tank_a_speed,
             /*direction_B*/ (tank_b_dir == 2) ? direction_back : direction_just, /*speed_B*/ tank_b_speed,
             /*controlED*/ control_enable);
@@ -1944,6 +1989,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
       break;
       case 100:                                                                            /*<Command：N 100> */
         remoteLease.clear();
+        setMotor(direction_just, 0, direction_just, 0, control_disable);
         Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode; /*Clear all function:Enter standby mode*/
 #if _is_print
         Serial.print("{ok}");
@@ -2006,7 +2052,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
         Application_ConquerorCarxxx0.Functional_Mode = Rocker_mode;
         Rocker_temp = doc["D1"];
         if (Rocker_temp >= 1 && Rocker_temp <= 8) remoteLease.arm(millis());
-        else { remoteLease.clear(); AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable); }
+        else { remoteLease.clear(); setMotor(direction_just, 0, direction_just, 0, control_disable); }
         switch (Rocker_temp)
         {
         case 1:

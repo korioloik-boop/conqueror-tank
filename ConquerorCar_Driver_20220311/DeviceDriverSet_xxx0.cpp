@@ -213,63 +213,19 @@ void DeviceDriverSet_Motor::DeviceDriverSet_Motor_control(boolean direction_A, u
                                                           boolean controlED                     //AB enable setting (true)
                                                           )                                     //Motor control
 {
-  if (controlED == control_enable) //Enable motor control？
-  {
-    digitalWrite(PIN_Motor_STBY, HIGH);
-    { //A...Right
-
-      switch (direction_A) //movement direction control
-      {
-      case direction_just:
-        digitalWrite(PIN_Motor_AIN_1, HIGH);
-        analogWrite(PIN_Motor_PWMA, speed_A);
-        break;
-      case direction_back:
-
-        digitalWrite(PIN_Motor_AIN_1, LOW);
-        analogWrite(PIN_Motor_PWMA, speed_A);
-        break;
-      case direction_void:
-        analogWrite(PIN_Motor_PWMA, 0);
-        digitalWrite(PIN_Motor_STBY, LOW);
-        break;
-      default:
-        analogWrite(PIN_Motor_PWMA, 0);
-        digitalWrite(PIN_Motor_STBY, LOW);
-        break;
-      }
-    }
-
-    { //B...Left
-      switch (direction_B)
-      {
-      case direction_just:
-        digitalWrite(PIN_Motor_BIN_1, HIGH);
-
-        analogWrite(PIN_Motor_PWMB, speed_B);
-        break;
-      case direction_back:
-        digitalWrite(PIN_Motor_BIN_1, LOW);
-        analogWrite(PIN_Motor_PWMB, speed_B);
-        break;
-      case direction_void:
-        analogWrite(PIN_Motor_PWMB, 0);
-        digitalWrite(PIN_Motor_STBY, LOW);
-        break;
-      default:
-        analogWrite(PIN_Motor_PWMB, 0);
-        digitalWrite(PIN_Motor_STBY, LOW);
-        break;
-      }
-    }
-  }
-  else
-  {
+  if (!controlED || (!speed_A && !speed_B)) {
     digitalWrite(PIN_Motor_STBY, LOW);
     analogWrite(PIN_Motor_PWMA, 0);
     analogWrite(PIN_Motor_PWMB, 0);
     return;
   }
+  // With zero PWM, retain direction until its next nonzero step. This avoids
+  // toggling a direction pin while that track's previous PWM is still applied.
+  if (speed_A) digitalWrite(PIN_Motor_AIN_1, direction_A);
+  analogWrite(PIN_Motor_PWMA, speed_A);
+  if (speed_B) digitalWrite(PIN_Motor_BIN_1, direction_B);
+  analogWrite(PIN_Motor_PWMB, speed_B);
+  digitalWrite(PIN_Motor_STBY, HIGH);
 }
 
 /*ULTRASONIC*/
