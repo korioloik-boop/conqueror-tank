@@ -47,10 +47,7 @@ public: /*CMD*/
   void CMD_MotorControlSpeed_xxx0(uint8_t is_Speed_L, uint8_t is_Speed_R);
   void CMD_ServoControl_xxx0(void);
   void CMD_VoiceControl_xxx0(uint16_t is_VoiceName, uint32_t is_VoiceTimer);
-  void CMD_LightingControlTimeLimit_xxx0(void);
-  void CMD_LightingControlTimeLimit_xxx0(uint8_t is_LightingSequence, uint8_t is_LightingColorValue_R, uint8_t is_LightingColorValue_G, uint8_t is_LightingColorValue_B, uint32_t is_LightingTimer);
-  void CMD_LightingControlNoTimeLimit_xxx0(void);
-  void CMD_LightingControlNoTimeLimit_xxx0(uint8_t is_LightingSequence, uint8_t is_LightingColorValue_R, uint8_t is_LightingColorValue_G, uint8_t is_LightingColorValue_B);
+  void LightingTick();
   void CMD_LEDCustomExpressionControl_xxx0(void);
   void CMD_ClearAllFunctions_xxx0(void);
   void CMD_LEDNumberDisplayControl_xxx0(uint8_t is_LEDNumber);
@@ -107,13 +104,6 @@ public:
 public:
   uint8_t CMD_is_MotorSpeed_L; //motor
   uint8_t CMD_is_MotorSpeed_R;
-
-public:
-  uint8_t CMD_is_LightingSequence; //Lighting (Left, front, right, back and center)
-  uint8_t CMD_is_LightingColorValue_R;
-  uint8_t CMD_is_LightingColorValue_G;
-  uint8_t CMD_is_LightingColorValue_B;
-  uint32_t CMD_is_LightingTimer;
 
 private:
   uint8_t CMD_is_FastLED_setBrightness = 20;

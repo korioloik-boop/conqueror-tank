@@ -14,6 +14,22 @@
 
 static avr_t *a;
 static avr_irq_t *uart;
+static char replies[1024];
+static size_t replies_len;
+static void capture_reply(avr_irq_t *irq, uint32_t value, void *arg) {
+    (void)irq; (void)arg;
+    if(replies_len<sizeof(replies)-1) {
+        replies[replies_len++]=(char)value;
+        replies[replies_len]=0;
+    }
+}
+static void reply_once(const char *expected) {
+    const char *found=strstr(replies,expected);
+    int ok=found && !strstr(found+strlen(expected),expected);
+    printf("tagged reply %s %s\n",expected,ok?"PASS":"FAIL");
+    if(!ok) exit(1);
+}
+
 static int stby(void) {
     avr_ioport_state_t p = {.name='D'};
     avr_ioctl(a, AVR_IOCTL_IOPORT_GETSTATE('D'), &p);
@@ -49,7 +65,10 @@ int main(int argc,char **argv) {
     i2c_eeprom_init(a,&stub,0xd0,1,regs,sizeof(regs));
     i2c_eeprom_attach(a,&stub,AVR_IOCTL_TWI_GETIRQ(0));
     uart=avr_io_getirq(a,AVR_IOCTL_UART_GETIRQ('0'),UART_IRQ_INPUT);
+    avr_irq_register_notify(avr_io_getirq(a,AVR_IOCTL_UART_GETIRQ('0'),UART_IRQ_OUTPUT),
+                            capture_reply,NULL);
     run_ms(2200);
+    replies_len=0; replies[0]=0;
     check(0,"boot idle");
     send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
     check(1,"manual command");
@@ -61,8 +80,55 @@ int main(int argc,char **argv) {
     check(0,"expired lease cannot restart");
     send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
     check(1,"new explicit movement");
+    // All ordinary queries leave movement and the existing lease intact.
+    send("{\"H\":\"line\",\"N\":22,\"D1\":0}");
+    check(1,"line telemetry leaves active manual movement intact");
+    send("{\"H\":\"d\",\"N\":21,\"D1\":2}");
+    check(1,"range telemetry leaves active manual movement intact");
+    send("{\"H\":\"lift\",\"N\":23}");
+    check(1,"ground-status query leaves active manual movement intact");
+    send("{\"H\":\"ka\",\"N\":121}");
+    send("{\"H\":\"led7\",\"N\":7,\"D1\":0,\"D2\":40,\"D3\":80,\"D4\":20,\"T\":300}");
+    check(1,"timed RGB request leaves active manual movement intact");
+    send("{\"H\":\"line2\",\"N\":22,\"D1\":1}");
+    send("{\"H\":\"ka\",\"N\":121}");
+    run_ms(700);
+    check(1,"timed RGB completion leaves active manual movement intact");
+    reply_once("{led7_ok}");
+    send("{\"H\":\"led8\",\"N\":8,\"D1\":0,\"D2\":10,\"D3\":60,\"D4\":100}");
+    check(1,"persistent RGB request leaves active manual movement intact");
+    reply_once("{led8_ok}");
+    send("{\"H\":\"bright\",\"N\":105,\"D1\":1}");
+    check(1,"brightness request leaves active manual movement intact");
+    send("{\"H\":\"ka\",\"N\":121}");
     send("{\"N\":100}");
     check(0,"explicit stop");
+    send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
+    check(1,"new movement after clear");
+    send("{\"H\":\"clear\",\"N\":110}");
+    check(0,"explicit clear/programming mode still stops");
+    send("{\"H\":\"ka\",\"N\":121}");
+    check(0,"keepalive after explicit clear cannot restart");
+    // Finite legacy motion still stops on its own timer, and its reply is
+    // associated with the original request rather than a later RGB/query.
+    send("{\"H\":\"drive2\",\"N\":2,\"D1\":3,\"D2\":100,\"T\":600}");
+    check(1,"timed manual movement starts");
+    send("{\"H\":\"line3\",\"N\":22,\"D1\":2}");
+    check(1,"line query does not cancel timed manual movement");
+    send("{\"H\":\"rgb2\",\"N\":8,\"D1\":0,\"D2\":1,\"D3\":2,\"D4\":3}");
+    check(1,"RGB does not cancel timed manual movement");
+    run_ms(1000);
+    check(0,"intentional timed movement still ends");
+    reply_once("{drive2_ok}");
+    // Peripheral commands are not motion lease renewals.
+    send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
+    check(1,"manual command after timed movement");
+    run_ms(700);
+    send("{\"H\":\"line4\",\"N\":22,\"D1\":1}");
+    check(1,"line query leaves movement active before expiry");
+    send("{\"H\":\"rgb3\",\"N\":8,\"D1\":0,\"D2\":1,\"D3\":1,\"D4\":1}");
+    run_ms(1500);
+    check(0,"RGB and line telemetry do not renew motion lease");
     avr_terminate(a);
     return 0;
 }

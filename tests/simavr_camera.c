@@ -72,8 +72,14 @@ int main(int argc, char **argv) {
     run_ms(400);
     check("both channels progress independently",pan.width < 1440 && tilt.width > 1500 &&
           pan.count > pan_before && tilt.count > tilt_before);
-    run_ms(2500);
-    check("firmware enforces both calibrated limits",near(pan,544) && near(tilt,1678));
+    // Supported telemetry and RGB commands must not replace either target.
+    send("{\"H\":\"line\",\"N\":22,\"D1\":2}");
+    send("{\"H\":\"d\",\"N\":21,\"D1\":2}");
+    send("{\"H\":\"led\",\"N\":7,\"D1\":0,\"D2\":12,\"D3\":34,\"D4\":56,\"T\":300}");
+    send("{\"H\":\"led\",\"N\":8,\"D1\":0,\"D2\":12,\"D3\":34,\"D4\":56}");
+    send("{\"H\":\"bright\",\"N\":105,\"D1\":1}");
+    run_ms(4500);
+    check("telemetry and RGB preserve both camera targets and calibrated limits",near(pan,544) && near(tilt,1678));
     pan_before=pan.count; tilt_before=tilt.count;
     run_ms(400);
     check("both channels hold and still emit pulses",near(pan,544) && near(tilt,1678) &&
