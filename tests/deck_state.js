@@ -124,6 +124,29 @@ element("feed").mousemove({movementX:3,movementY:0});tick(150);assert.equal(last
 run('centerCamera()');
 element("feed").mousemove({movementX:900,movementY:0});tick(150);assert.equal(last().D2,84);
 tick(200);expectNoSend(()=>tick(150));
+// A single one-pixel event cannot start a camera move; a sequence of small
+// signed deltas does. Renewed movement on both axes gets only one bounded
+// braking lead, then the original 6/7-degree cadence at 150 ms.
+run('centerCamera()');
+element("feed").mousemove({movementX:1,movementY:-1});expectNoSend(()=>tick(150));
+function dualMouse(expectAngle) {
+  const start=sent.length;element("feed").mousemove({movementX:1,movementY:-1});tick(150);
+  assert.deepEqual(sent.slice(start).map(x=>JSON.parse(x)),[
+    {H:"t",N:5,D1:1,D2:expectAngle},{H:"t",N:5,D1:2,D2:expectAngle}]);
+}
+for(const target of [84,74,67,60]) dualMouse(target);
+assert.equal(run('camLeadUsed.pan && camLeadUsed.tilt'),true);
+expectNoSend(()=>tick(150)); // no renewed input: no new goal after expiry
+// One mouse impulse spanning two timer ticks is not sustained fresh input.
+run('centerCamera()');element("feed").mousemove({movementX:3,movementY:0});tick(0);assert.equal(last().D2,84);
+tick(150);assert.equal(last().D2,77);assert.equal(run('camLeadUsed.pan'),false);
+// Reversal starts a new bounded direction (no stale lead), and center resets
+// residual small deltas from a previously captured input.
+element("feed").mousemove({movementX:-2,movementY:0});tick(150);assert.equal(last().D2,83);
+run('centerCamera()');element("feed").mousemove({movementX:1,movementY:0});
+run('centerCamera()');element("feed").mousemove({movementX:1,movementY:0});expectNoSend(()=>tick(150));
+run('setServo("tilt",108)');element("feed").mousemove({movementX:0,movementY:3});tick(150);assert.equal(last().D2,110);
+element("feed").mousemove({movementX:0,movementY:3});expectNoSend(()=>tick(150));
 key("w","KeyW");events.get("blur")();
 assert.equal(last().N,100);assert.equal(run("locked()"),false);
 expectNoSend(()=>key("w","KeyW",false,true));
