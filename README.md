@@ -118,6 +118,8 @@ button.
 
 ## Setup
 
+For firmware setup, native Windows/PowerShell and GNU Make commands, local artifacts and explicit USB uploads, use the [cross-platform build guide](BUILD.md).
+
 ### 1. ESP32 camera firmware
 
 ```

@@ -74,34 +74,11 @@ shield and ATmega328P UNO R3; DRV8835 is not supported by this build.
 
 ## Reproduce the builds and tests
 
-Install [Arduino CLI 1.2.2](https://github.com/arduino/arduino-cli/releases/tag/v1.2.2);
-Python 3.12+, Node 22, C/C++ compiler, and Git. From repo root (Linux/macOS or WSL):
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements-dev.txt
-tools/test_host.sh
-
-tools/setup_firmware.sh uno
-tools/build_firmware.sh uno
-# Debian/Ubuntu:
-sudo apt-get install build-essential simavr libsimavr-dev libsimavrparts1
-tools/test_uno_simavr.sh
-
-tools/setup_firmware.sh esp32
-CI_DUMMY_SECRETS=1 tools/build_firmware.sh s3
-CI_DUMMY_SECRETS=1 tools/build_firmware.sh wrover
-```
-
-These commands compile only. For compile-only ESP checks the script creates a
-copy with the placeholder `secrets.example.h`; it does not read actual credentials.
-For local use configure the ignored `esp32-cam-sta/secrets.h` only after deciding
-hardware compatibility; never commit that file. No real credentials or paid
-services are needed in GitHub Actions. The action pipeline tests on push/PR:
-host/unit tests, UNO compilation and simavr, separate S3 and WROVER compilations.
-It has read-only repository permissions and never flashes hardware. GitHub-hosted
-runs are subject to the account's normal runner limits.
+See [BUILD.md](BUILD.md) for native Windows, Linux and macOS instructions. The
+root Makefile and portable Python entry point use the same pinned board profiles
+as CI. The legacy shell setup/build entry points are compatibility wrappers.
+Host tests and simavr do not flash hardware. ESP CI builds use isolated dummy
+settings and no real credentials. Do not publish local ESP binaries with secrets.
 
 ### Tests and what they actually cover
 
