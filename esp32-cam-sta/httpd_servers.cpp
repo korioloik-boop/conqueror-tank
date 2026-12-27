@@ -9,6 +9,7 @@
 #include "httpd_servers.h"
 #include "serial_mux.h"
 #include "deck_html.h"
+#include "video_diag.h"
 
 static httpd_handle_t web_hd = NULL;
 static httpd_handle_t stream_hd = NULL;
@@ -103,6 +104,11 @@ static esp_err_t capture_handler(httpd_req_t *req) {
   return r;
 }
 
+static esp_err_t video_diag_handler(httpd_req_t *req) {
+  if (!authorized(req)) return ESP_OK;
+  return video_diag::response(req);
+}
+
 static esp_err_t health_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
   char out[256]; const unsigned long now = millis();
@@ -164,23 +170,31 @@ static esp_err_t stream_handler(httpd_req_t *req) {
   esp_err_t result = ESP_FAIL;
   int64_t previous_stamp = -1;
   while (true) {
-    if (!camera_lock()) { delay(10); continue; }
+    if (!camera_lock()) { video_diag::miss(video_diag::Miss::Lock); delay(10); continue; }
+    const int64_t get_start = video_diag::now_us();
     camera_fb_t *fb = esp_camera_fb_get();
-    if (!fb) { ++capture_errors; camera_unlock(); break; }
+    const int64_t get_end = video_diag::now_us();
+    if (!fb) { video_diag::miss(video_diag::Miss::NullFrame); ++capture_errors; camera_unlock(); break; }
     const int64_t stamp = int64_t(fb->timestamp.tv_sec) * 1000000 + fb->timestamp.tv_usec;
     if (stamp == previous_stamp) {
+      video_diag::miss(video_diag::Miss::Duplicate);
       esp_camera_fb_return(fb); camera_unlock(); ++capture_errors; delay(10);
       continue;
     }
     previous_stamp = stamp;
     capture_errors.store(0); last_capture.store(millis());
     const uint32_t seq = ++frame_seq;
+    const uint32_t jpeg_bytes = static_cast<uint32_t>(fb->len);
+    video_diag::acquired(seq, jpeg_bytes, stamp, get_start, get_end);
     size_t n = snprintf(hdr, sizeof(hdr),
         "\r\n--" BOUNDARY "\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\nX-Frame-Sequence: %lu\r\n\r\n",
         (unsigned)fb->len, (unsigned long)seq);
+    const int64_t send_start = video_diag::now_us();
     const bool sent = n < sizeof(hdr) && httpd_resp_send_chunk(req, hdr, n) == ESP_OK &&
         httpd_resp_send_chunk(req, (const char *)fb->buf, fb->len) == ESP_OK;
+    const int64_t send_end = video_diag::now_us();
     esp_camera_fb_return(fb); camera_unlock();
+    video_diag::finished(sent, seq, jpeg_bytes, stamp, send_start, send_end);
     if (!sent) break;
     last_send.store(millis()); net_touch();
     delay(1); // allow a waiting capture/control task its turn
@@ -328,6 +342,7 @@ void servers_init() {
   if (httpd_start(&web_hd, &cfg) == ESP_OK) {
     httpd_uri_t u = {};
     u.method = HTTP_GET;
+    u.uri = "/video-diag"; u.handler = video_diag_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/";        u.handler = index_handler;   httpd_register_uri_handler(web_hd, &u);
     u.uri = "/capture"; u.handler = capture_handler; httpd_register_uri_handler(web_hd, &u);
     u.uri = "/control"; u.handler = control_handler; httpd_register_uri_handler(web_hd, &u);

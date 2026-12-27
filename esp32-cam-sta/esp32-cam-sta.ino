@@ -3,6 +3,7 @@
 #include "config.h"
 #include "net.h"
 #include "camera.h"
+#include "video_diag.h"
 #include "httpd_servers.h"
 #include "serial_mux.h"
 
@@ -13,6 +14,7 @@ void setup() {
   // netif (192.168.4.1). serial_mux_init() opens the port-100 TCP server, which
   // calls into that stack, so it has to come after the network is up or it
   // locks a not-yet-created tcpip mutex and panics.
+  video_diag::init();
   net_init();
   serial_mux_init();
   camera_runtime_init();
@@ -32,5 +34,6 @@ void loop() {
   net_pump();
   servers_watchdog();   // reboot if the network stack wedges while connected
   esp_task_wdt_reset(); // feed the loop watchdog
+  video_diag::periodic();
   delay(2);
 }

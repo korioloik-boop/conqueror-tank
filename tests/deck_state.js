@@ -4,7 +4,7 @@ const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert');
 const code = fs.readFileSync('deck/index.html','utf8').split('<script>')[1].split('</script>')[0];
-const elements = new Map(), events = new Map(), intervals = [], sent = [];
+const elements = new Map(), events = new Map(), intervals = [], sent = [], raf = [];
 function element(id){
   if (!elements.has(id)) elements.set(id,{
     style:{},dataset:{},value:'90',textContent:'',className:'',
@@ -24,10 +24,10 @@ const document={
   createElement:()=>element('temp'),body:{appendChild(){}}
 };
 const c = vm.createContext({
-  console,document,WebSocket:WS,location:{search:'?proxy=1',protocol:'http:',host:'localhost'},
+  console,document,WebSocket:WS,location:{search:'?proxy=1&diag=1',protocol:'http:',host:'localhost'},
   URLSearchParams,URL,TextDecoder,AbortController,Uint8Array,Blob,performance,
   navigator:{getGamepads:()=>[]},localStorage:{getItem:()=>null,setItem(){}},
-  fetch:()=>new Promise(()=>{}),requestAnimationFrame:()=>{},
+  fetch:()=>new Promise(()=>{}),requestAnimationFrame:fn=>raf.push(fn),
   setTimeout:()=>0,clearTimeout(){},setInterval:(fn,ms)=>{intervals.push({fn,ms});return 1},
   clearInterval(){},addEventListener:(name,fn)=>events.set(name,fn)
 });
@@ -55,3 +55,20 @@ vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1); lastDecoded=0; openedA
 intervals.find(x=>x.ms===500).fn();
 assert.equal(JSON.parse(sent.at(-1)).N,100,'stale decoded video stops motion');
 console.log('Deck state: 6 checks passed');
+
+// Exercise the optional viewer diagnostics without conflating complete MJPEG parts
+// with successful decodes or rendering opportunities. JPEG decoding is mocked here.
+const run = s => vm.runInContext(s,c);
+run('const jpegTest = new Uint8Array([255,216,255,217]); displayFrame(jpegTest,videoEpoch); displayFrame(jpegTest,videoEpoch); feed.onload()');
+assert.deepEqual(Array.from(run('[vd.rx,vd.decoded,vd.presented,vd.busy]')),[2,1,0,1]);
+run('displayFrame(jpegTest,videoEpoch); feed.onload()');
+raf.pop()();
+assert.deepEqual(Array.from(run('[vd.decoded,vd.presented,vd.ages.reduce((a,b)=>a+b)]')),[2,1,1]);
+run('displayFrame(new Uint8Array(4),videoEpoch); displayFrame(jpegTest,videoEpoch); feed.onerror()');
+assert.deepEqual(Array.from(run('[vd.invalid,vd.errors,vd.rx]')),[1,1,5]);
+run('displayFrame(jpegTest,videoEpoch); feed.onload(); ++videoEpoch');
+raf.pop()();
+run('displayFrame(jpegTest,videoEpoch); feed.onload(); document.hidden=true');
+raf.pop()();
+assert.equal(run('vd.presented'),1,'hidden and obsolete epochs do not count as presentation');
+console.log('Viewer counters: receive, busy, invalid, decode error, coalescing, hidden and stale epoch checked');
