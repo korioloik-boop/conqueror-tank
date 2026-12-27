@@ -3,12 +3,16 @@
 The camera, TCP sender, MJPEG reader and browser renderer need not run at the same rate. Measure the same interval on both sides. No control commands, resolution changes, extra video connection or serial monitor are required.
 
 1. Open the deck normally and click **Diagnostics**, or append `&diag=1` (or `?diag=1` if there is no query). Keep that tab visible. The panel separates capture, send, receive and display opportunities/s and reports memory and link state. Expand its detail for cumulative counts and latency buckets. It works on the camera page or through the authenticated deck proxy.
-2. On the camera's normal web port (80), take two snapshots of **`/video-diag`** about five seconds apart. Use the same authentication as `/health`: on the camera hotspot use `http://192.168.4.1/video-diag`; on your trusted LAN send your existing camera key in the `k` query parameter. Don't share a URL or browser history containing the key. The same read-only endpoint is also forwarded by the host proxy using server-side authentication. Its response has no tokens, SSIDs, addresses or frame contents.
-3. Compute each device rate: `1e6 * (new_count - old_count) / (new.sample_us - old.sample_us)`, using `captured` and `sent` separately. Use the same delta for JPEG bytes/s. Discard intervals across restart; do not compare different devices or a hidden browser tab. A simple way to sample on a desktop is to open the authorized **camera** endpoint and run this in that page's developer console:
+2. Live diagnostics require the admitted cockpit session, like the video.
+   To inspect raw counters, use the active cockpit tab's developer console
+   (same-origin camera or authenticated proxy). Its `diagUrl` is the current
+   session's read-only endpoint; don't print or share it since direct mode may
+   include the private access token.
+3. Compute each device rate: `1e6 * (new_count - old_count) / (new.sample_us - old.sample_us)`, using `captured` and `sent` separately. Use the same delta for JPEG bytes/s. Discard intervals across restart; do not compare different devices or a hidden browser tab. Example in the active cockpit console:
 
    ```js
    const sample = async () => {
-     const r = await fetch(location.href, {cache: 'no-store'});
+     const r = await fetch(diagUrl, {cache: 'no-store'});
      if (!r.ok) throw Error('diagnostics unavailable: HTTP ' + r.status);
      return r.json();
    };
@@ -20,7 +24,7 @@ The camera, TCP sender, MJPEG reader and browser renderer need not run at the sa
                   jpeg_kB_s:(b.sent_bytes-a.sent_bytes)/dt/1000});
    ```
 
-**Reading a discrepancy.** Low capture rate and long capture calls suggest the acquisition path; long send calls suggest back-pressure and can also depress capture rate because one loop does both. Send successes without matching receiver progress indicate that bytes haven't reached that viewer yet (or that the proxy dropped frames). High receive rate but rising busy drops/low display rate points at the viewer. None of these proves a root cause alone.
+**Reading a discrepancy.** Low capture rate and long capture calls suggest the acquisition path; long send calls suggest back-pressure and can also depress capture rate because one loop does both. Send successes without matching receiver progress indicate that bytes haven't reached that viewer yet (or that the proxy latest-frame buffer dropped frames). High receive rate but rising busy drops/low display rate points at the viewer. None of these proves a root cause alone.
 
 ## What is counted?
 
@@ -37,7 +41,7 @@ Device counters accumulate since boot, across stream reconnects. `sample_us`, `l
 | `http_stack_min_bytes`, `stream_stack_min_bytes` | ESP-IDF stack high-water marks: smallest unused stack in bytes for the current web server task, and the most recently sampled stream task. Stream is sampled on sequences 1, 257, …; zero until first sample. |
 | `sta_rssi_dbm`, `sta_associations`, `sta_reconnects`, `reset_reason` | Router/STA RSSI (null without a connection, not hotspot client RSSI), all STA association events, count after the first association (including intentional reconnects after changing router settings), and the numeric ESP-IDF esp_reset_reason_t code. No signal-history sampling in the frame loop. |
 
-Viewer counters reset on page reload and are collected only while the diagnostics panel is open. RX counts complete multipart payloads delivered to that tab, including busy drops and invalid JPEG markers. Decode errors are failed image loads; decoded is successful image loads. **Display*** counts at most one successfully loaded image per visible requestAnimationFrame opportunity; multiple decodes before one callback coalesce. It is an estimate, not proof of panel scanout. The viewer's age histogram is **receive→render opportunity on the same browser clock**, with the same six bins. Don't subtract browser times from ESP times. Proxy fan-out and buffering are not separately instrumented here.
+Viewer counters reset on page reload and are collected only while the diagnostics panel is open. RX counts complete multipart payloads delivered to that tab, including busy drops and invalid JPEG markers. Decode errors are failed image loads; decoded is successful image loads. **Display*** counts at most one successfully loaded image per visible requestAnimationFrame opportunity; multiple decodes before one callback coalesce. It is an estimate, not proof of panel scanout. The viewer's age histogram is **receive→render opportunity on the same browser clock**, with the same six bins. Don't subtract browser times from ESP times. The optional single-operator proxy buffer is not separately instrumented here.
 
 ## Cost and optional diagnostics
 

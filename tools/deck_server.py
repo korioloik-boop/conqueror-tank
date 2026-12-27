@@ -1,24 +1,14 @@
 #!/usr/bin/env python3
-"""Local (LAN) front door for the deck: a token-gated reverse proxy in front of
-the multiplexing tank_proxy, so LAN viewers ALSO share ONE camera connection.
-
-  LAN browser --(?k gate)--> deck_server:8791 --> tank_proxy:8790 (multiplex) --> camera
-
-Every device (LAN via here, or remote via Tailscale straight to tank_proxy)
-funnels through the ONE multiplexing hub in tank_proxy, so the ESP32-S3 never
-sees more than a single stream + ws no matter how many screens are open.
-
-deck_server serves the deck in proxy mode, gates every API path with the tank
-token (LAN security), and forwards stream/ws/capture/control/snap to tank_proxy
-on localhost. The snapshot gallery is served straight from the shared folder.
-
-Env: DECK_PORT (8791), DECK_UPSTREAM (http://127.0.0.1:8790), TANK_TOKEN,
-     SNAP_DIR (~/conqueror-snaps).
+"""Token-gated LAN front door for the single-operator tank_proxy.
+The HttpOnly cookie grants LAN access; each cockpit document separately
+claims its random SID via the WS. The front door forwards only that SID
+and explicitly supported HTTP controls, never the browser's access key.
 """
 import asyncio
 import hmac
 import html
 import os
+import re
 from urllib.parse import quote
 
 import aiohttp
@@ -88,12 +78,19 @@ async def index(request):
     return web.FileResponse(DECK)
 
 
+def _session_params(request):
+    sid=request.query.get("sid","")
+    if not re.fullmatch(r"[a-f0-9]{32}",sid):
+        raise web.HTTPBadRequest(text="Missing or invalid cockpit session ID")
+    return {"sid":sid}
+
+
 async def stream(request):
     if not _authed(request):
         return _deny()
     timeout = aiohttp.ClientTimeout(total=None, sock_read=8, sock_connect=5)
     async with aiohttp.ClientSession(timeout=timeout) as s:
-        async with s.get(f"{UPSTREAM}/stream") as r:
+        async with s.get(f"{UPSTREAM}/stream",params=_session_params(request),allow_redirects=False) as r:
             resp = web.StreamResponse(status=r.status, headers={
                 "Content-Type": r.headers.get("Content-Type",
                                                "multipart/x-mixed-replace;boundary=frame"),
@@ -111,11 +108,12 @@ async def stream(request):
 async def ws(request):
     if not _authed(request):
         return _deny()
+    params=_session_params(request)
     client = web.WebSocketResponse(heartbeat=10, max_msg_size=1024)
     await client.prepare(request)
     session = aiohttp.ClientSession()
     try:
-        async with session.ws_connect(f"{UPSTREAM}/ws", heartbeat=10, max_msg_size=1024) as up:
+        async with session.ws_connect(f"{UPSTREAM}/ws", params=params, heartbeat=10, max_msg_size=1024) as up:
             async def c2u():
                 async for m in client:
                     if m.type == aiohttp.WSMsgType.TEXT:
@@ -135,9 +133,10 @@ async def ws(request):
                 await asyncio.gather(*tasks, return_exceptions=True)
                 await up.close()
                 await client.close()
-    except Exception as e:
-        print("deck ws:", e)
+    except (aiohttp.ClientError,ConnectionError,asyncio.TimeoutError,RuntimeError):
+        pass # URLs can contain access/session identifiers
     finally:
+        await client.close()
         await session.close()
     return client
 
@@ -147,7 +146,8 @@ async def video_diag(request):
         return _deny()
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3)) as s:
-            async with s.get(f"{UPSTREAM}/video-diag", allow_redirects=False) as r:
+            async with s.get(f"{UPSTREAM}/video-diag",params=_session_params(request),allow_redirects=False) as r:
+                if r.status==409:return web.json_response({"error":"active cockpit session required"},status=409)
                 if r.status != 200 or r.content_type != "application/json":
                     return web.json_response({"error": "diagnostics unavailable"}, status=502)
                 try:
@@ -166,7 +166,7 @@ async def capture(request):
     if not _authed(request):
         return _deny()
     async with aiohttp.ClientSession() as s:
-        async with s.get(f"{UPSTREAM}/capture") as r:
+        async with s.get(f"{UPSTREAM}/capture",params=_session_params(request),allow_redirects=False) as r:
             return web.Response(body=await r.read(), status=r.status,
                                 content_type=r.headers.get("Content-Type", "image/jpeg"))
 
@@ -174,9 +174,10 @@ async def capture(request):
 async def control(request):
     if not _authed(request):
         return _deny()
-    params = {k: v for k, v in request.query.items() if k != "k"}
+    params = _session_params(request)
+    params.update({name:request.query[name] for name in ("var","val") if name in request.query})
     async with aiohttp.ClientSession() as s:
-        async with s.get(f"{UPSTREAM}/control", params=params) as r:
+        async with s.get(f"{UPSTREAM}/control", params=params,allow_redirects=False) as r:
             return web.Response(body=await r.read(), status=r.status,
                                 content_type=r.headers.get("Content-Type", "text/plain"))
 
@@ -185,7 +186,7 @@ async def snap(request):
     if not _authed(request):
         return _deny()
     async with aiohttp.ClientSession() as s:
-        async with s.get(f"{UPSTREAM}/snap") as r:
+        async with s.get(f"{UPSTREAM}/snap",params=_session_params(request),allow_redirects=False) as r:
             return web.Response(body=await r.read(), status=r.status,
                                 content_type=r.headers.get("Content-Type", "application/json"))
 
@@ -252,7 +253,7 @@ def main():
     app.router.add_get("/snaps", snaps)
     app.router.add_get("/snaps/{name}", snapfile)
     print(f"deck server (LAN gate -> {UPSTREAM}): http://0.0.0.0:{PORT}")
-    web.run_app(app, host="0.0.0.0", port=PORT, print=None)
+    web.run_app(app, host="0.0.0.0", port=PORT, print=None,access_log=None)
 
 
 if __name__ == "__main__":

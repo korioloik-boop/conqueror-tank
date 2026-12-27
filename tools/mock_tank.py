@@ -11,6 +11,7 @@ import random
 import re
 import threading
 import time
+from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # 8x8 gray JPEG
@@ -19,13 +20,63 @@ FRAME = base64.b64decode(
     "Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAAIAAgBAREA/8QAFAAB"
     "AAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AfwD/2Q==")
 
-# Concurrency instrumentation: prove the multiplexing proxy only opens ONE
-# upstream stream + ONE upstream ws no matter how many browsers connect.
+# Instrument the single mock control and video connection.
 _lock = threading.Lock()
 _stream = {"n": 0, "max": 0}
 _ws = {"n": 0, "max": 0}
 _started = time.monotonic_ns()
 _counts = {"captured": 0, "sent": 0, "send_fail": 0}
+
+
+_owner=None
+_live=False
+_video=False
+_http=0
+
+
+def request_sid(path):
+    value=parse_qs(urlsplit(path).query).get("sid",[""])[0]
+    return value if re.fullmatch(r"[a-f0-9]{32}",value) else None
+
+
+def claim(sid):
+    global _owner,_live
+    with _lock:
+        if not sid or _owner is not None:return False
+        _owner=sid;_live=True;return True
+
+
+def _drain():
+    global _owner
+    if not _live and not _video and not _http:_owner=None
+
+
+def release(sid):
+    global _live
+    with _lock:
+        if _owner==sid:_live=False;_drain()
+
+
+def admitted(sid):
+    with _lock:return bool(sid and _live and _owner==sid)
+
+
+def http_permit(sid,enter=True):
+    global _http
+    with _lock:
+        if enter:
+            if not sid or not _live or _owner!=sid:return False
+            _http+=1;return True
+        _http-=1;_drain();return True
+
+
+def stream_permit(sid,enter=True):
+    global _video
+    with _lock:
+        if enter:
+            if not sid or not _live or _owner!=sid or _video:return False
+            _video=True;return True
+        _video=False;_drain();return True
 
 
 def diagnostic_snapshot():
@@ -53,25 +104,26 @@ class Web(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path.startswith("/video-diag"):
-            data = json.dumps(diagnostic_snapshot()).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-        elif self.path.startswith("/capture"):
-            self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
-            self.end_headers()
-            self.wfile.write(FRAME)
-        else:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.end_headers()
-            with open("deck/index.html", "rb") as f:
-                self.wfile.write(f.read())
+        path=urlsplit(self.path).path
+        if path not in ("/video-diag","/capture","/health","/control"):
+            self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers()
+            with open("deck/index.html","rb") as f:self.wfile.write(f.read())
+            return
+        sid=request_sid(self.path)
+        if not http_permit(sid):
+            self.send_error(409,"Active cockpit session required");return
+        try:
+            if path=="/video-diag":
+                data=json.dumps(diagnostic_snapshot()).encode();kind="application/json"
+            elif path=="/capture":
+                data=FRAME;kind="image/jpeg"
+            else:
+                data=b'{"simulated":true}';kind="application/json"
+            self.send_response(200);self.send_header("Content-Type",kind)
+            self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(data)))
+            self.end_headers();self.wfile.write(data)
+        finally:
+            http_permit(sid,False)
 
 
 class Stream(BaseHTTPRequestHandler):
@@ -79,13 +131,16 @@ class Stream(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        sid=request_sid(self.path)
+        if not stream_permit(sid):
+            self.send_error(409,"Active cockpit session required");return
         _bump(_stream, 1, "STREAM")
-        self.send_response(200)
-        self.send_header("Content-Type", "multipart/x-mixed-replace;boundary=frame")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
         try:
-            while True:
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace;boundary=frame")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            while admitted(sid):
                 with _lock: _counts["captured"] += 1
                 self.wfile.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\n"
                                  b"Content-Length: %d\r\n\r\n" % len(FRAME))
@@ -96,14 +151,19 @@ class Stream(BaseHTTPRequestHandler):
             with _lock: _counts["send_fail"] += 1
         finally:
             _bump(_stream, -1, "STREAM")
+            stream_permit(sid,False)
 
 
 async def ws_main():
     import websockets
 
     async def handle(ws):
+        sid=request_sid(ws.request.path)
+        if not claim(sid):
+            await ws.send("{session_busy}");await ws.close();return
         _bump(_ws, 1, "WS")
         try:
+            await ws.send("{link_up}")
             async for msg in ws:
                 if msg == "{Heartbeat}":
                     continue
@@ -116,6 +176,7 @@ async def ws_main():
                     await ws.send("{%s_ok}" % tag)
         finally:
             _bump(_ws, -1, "WS")
+            release(sid)
 
     async with websockets.serve(handle, "127.0.0.1", 8082):
         await asyncio.Future()

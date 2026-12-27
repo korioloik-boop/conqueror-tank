@@ -4,6 +4,7 @@
 #include "esp_system.h"
 #include "esp_attr.h"
 #include "server_watchdog.h"
+#include "operator_session.h"
 #include <atomic>
 #include <errno.h>
 #include "lwip/sockets.h"
@@ -28,6 +29,8 @@ struct WatchLock {
 static MillisClock watch_clock;
 static WatchLock watch_lock;
 static wd::State<MillisClock, WatchLock> watch(watch_clock, watch_lock);
+static WatchLock session_lock;
+static operator_session::State<MillisClock,WatchLock> session(watch_clock,session_lock);
 RTC_NOINIT_ATTR static uint32_t restart_marker;
 static wd::Reason previous_watchdog = wd::Reason::none;
 static std::atomic<bool> camera_ready{false};
@@ -81,7 +84,7 @@ static bool token_eq(const char *a, const char *b) {
 // Hotspot requests pass free; LAN requests need ?k=<ACCESS_TOKEN>.
 static bool authorized(httpd_req_t *req) {
   if (req_from_ap(req)) return true;
-  char q[160] = {0}, v[64] = {0};
+  char q[256] = {0}, v[64] = {0};
   if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
       httpd_query_key_value(q, "k", v, sizeof(v)) == ESP_OK &&
       token_eq(v, ACCESS_TOKEN))
@@ -89,6 +92,39 @@ static bool authorized(httpd_req_t *req) {
   httpd_resp_set_status(req, "401 Unauthorized");
   httpd_resp_sendstr(req, "unauthorized");
   return false;
+}
+
+static bool read_sid(httpd_req_t* req,char (&sid)[operator_session::IdLength+1]){
+  char q[256]={};
+  return httpd_req_get_url_query_str(req,q,sizeof(q))==ESP_OK &&
+      httpd_query_key_value(q,"sid",sid,sizeof(sid))==ESP_OK && operator_session::validId(sid);
+}
+static esp_err_t session_conflict(httpd_req_t* req){
+  httpd_resp_set_status(req,"409 Conflict");
+  httpd_resp_set_hdr(req,"Cache-Control","no-store");
+  httpd_resp_set_hdr(req,"Access-Control-Allow-Origin","*");
+  return httpd_resp_sendstr(req,"active cockpit session required or another operator is connected");
+}
+struct HttpPermit {
+  uint32_t token=0;
+  explicit HttpPermit(httpd_req_t* req) {
+    char sid[operator_session::IdLength+1]={};
+    if(read_sid(req,sid))token=session.beginHttp(sid);
+  }
+  ~HttpPermit(){if(token)session.endHttp(token);}
+};
+struct StreamPermit {
+  uint32_t token=0;
+  explicit StreamPermit(httpd_req_t* req){
+    char sid[operator_session::IdLength+1]={};
+    if(read_sid(req,sid))token=session.beginStream(sid);
+  }
+  ~StreamPermit(){if(token)session.endStream(token);}
+};
+bool operator_legacy_claim(){return session.openLegacy();}
+void operator_legacy_release(){
+  const auto token=session.closingControl(operator_session::Legacy);
+  if(token)session.controlClosed(token);
 }
 
 static esp_err_t index_handler(httpd_req_t *req) {
@@ -105,6 +141,7 @@ static esp_err_t camera_unavailable(httpd_req_t *req) {
 }
 static esp_err_t capture_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
+  HttpPermit permit(req); if(!permit.token)return session_conflict(req);
   if (!camera_lock()) return camera_unavailable(req);
   camera_fb_t *fb = esp_camera_fb_get();
   watch.snapshotResult(fb != nullptr);
@@ -121,11 +158,13 @@ static esp_err_t capture_handler(httpd_req_t *req) {
 
 static esp_err_t video_diag_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
+  HttpPermit permit(req); if(!permit.token)return session_conflict(req);
   return served(video_diag::response(req));
 }
 
 static esp_err_t health_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
+  HttpPermit permit(req); if(!permit.token)return session_conflict(req);
   const auto h = watch.health();
   char out[384];
   snprintf(out, sizeof(out),
@@ -143,7 +182,8 @@ static esp_err_t health_handler(httpd_req_t *req) {
 
 static esp_err_t control_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
-  char q[160] = {0}, var[24] = {0}, val[16] = {0};
+  HttpPermit permit(req); if(!permit.token)return session_conflict(req);
+  char q[256] = {0}, var[24] = {0}, val[16] = {0};
   if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
       httpd_query_key_value(q, "var", var, sizeof(var)) != ESP_OK ||
       httpd_query_key_value(q, "val", val, sizeof(val)) != ESP_OK) {
@@ -176,35 +216,37 @@ static esp_err_t control_handler(httpd_req_t *req) {
 #define BOUNDARY "frame"
 static esp_err_t stream_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
+  StreamPermit permit(req); if(!permit.token)return session_conflict(req);
   if (!camera_ready.load()) return camera_unavailable(req);
-  // One synchronous stream task owns the camera frames; browsers can fan out
-  // on the host. A browser fetches this authenticated stream cross-port.
+  // One synchronous stream task owns the camera frames, for the current WS
+  // session only. It drains before a different operator can be admitted.
   httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=" BOUNDARY);
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-  const auto session = watch.beginStream();
+  const auto watch_token = watch.beginStream();
   char hdr[128];
   esp_err_t result = ESP_FAIL;
   int64_t previous_stamp = -1;
-  while (true) {
+  while (session.streamLive(permit.token)) {
     if (!camera_lock()) { video_diag::miss(video_diag::Miss::Lock); delay(10); continue; }
     const int64_t get_start = video_diag::now_us();
     camera_fb_t *fb = esp_camera_fb_get();
     const int64_t get_end = video_diag::now_us();
     if (!fb) {
       video_diag::miss(video_diag::Miss::NullFrame);
-      watch.captureProblem(session, false);
+      watch.captureProblem(watch_token, false);
       camera_unlock(); break;
     }
+    if(!session.streamLive(permit.token)){esp_camera_fb_return(fb);camera_unlock();break;}
     const int64_t stamp = int64_t(fb->timestamp.tv_sec) * 1000000 + fb->timestamp.tv_usec;
     if (stamp == previous_stamp) {
       video_diag::miss(video_diag::Miss::Duplicate);
-      watch.captureProblem(session, true);
+      watch.captureProblem(watch_token, true);
       esp_camera_fb_return(fb); camera_unlock(); delay(10);
       continue;
     }
     previous_stamp = stamp;
-    watch.captured(session);
+    watch.captured(watch_token);
     const uint32_t seq = ++frame_seq;
     const uint32_t jpeg_bytes = static_cast<uint32_t>(fb->len);
     video_diag::acquired(seq, jpeg_bytes, stamp, get_start, get_end);
@@ -218,35 +260,51 @@ static esp_err_t stream_handler(httpd_req_t *req) {
     esp_camera_fb_return(fb); camera_unlock();
     video_diag::finished(sent, seq, jpeg_bytes, stamp, send_start, send_end);
     if (!sent) break;
-    watch.sent(session);
+    watch.sent(watch_token);
     delay(1); // allow a waiting capture/control task its turn
   }
-  watch.endStream(session);
+  watch.endStream(watch_token);
   return result; // close on broken pipe or camera failure, not a half-open chunked stream
 }
 
 static httpd_handle_t ws_hd = NULL;
 int ws_client_count() { return watch.health().clients; }
 
+static esp_err_t ws_status(httpd_req_t* req,const char* text){
+  httpd_ws_frame_t f={};
+  f.type=HTTPD_WS_TYPE_TEXT;f.payload=(uint8_t*)text;f.len=strlen(text);
+  return httpd_ws_send_frame(req,&f);
+}
 static void ws_close_fn(httpd_handle_t hd, int fd) {
   (void)hd;
-  watch.closed(fd);
-  serial_mux_client_closed(fd);
+  const auto token=session.closingControl(fd);
+  if(token){
+    watch.closed(fd);
+    serial_mux_client_closed(fd);
+  }
   close(fd);
+  if(token)session.controlClosed(token);
 }
 
 static esp_err_t ws_handler(httpd_req_t *req) {
-  if (req->method == HTTP_GET) {  // fires once, at handshake
+  const int fd=httpd_req_to_sockfd(req);
+  if (req->method == HTTP_GET) { // after the WebSocket upgrade
+    // Do not admit or emit status to an unauthorized LAN client.
     if (!req_from_ap(req)) {
-      char q[160] = {0}, v[64] = {0};
-      bool ok = httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
-                httpd_query_key_value(q, "k", v, sizeof(v)) == ESP_OK &&
-                token_eq(v, ACCESS_TOKEN);
-      if (!ok) return ESP_FAIL;
+      char q[256] = {0}, v[64] = {0};
+      if(httpd_req_get_url_query_str(req,q,sizeof(q))!=ESP_OK ||
+         httpd_query_key_value(q,"k",v,sizeof(v))!=ESP_OK ||
+         !token_eq(v,ACCESS_TOKEN))return ESP_FAIL;
     }
-    watch.opened(httpd_req_to_sockfd(req));
-    return ESP_OK;
+    char sid[operator_session::IdLength+1]={};
+    if(!read_sid(req,sid)||!session.openWeb(fd,sid)){
+      ws_status(req,"{session_busy}");
+      return ESP_FAIL;
+    }
+    watch.opened(fd);
+    return ws_status(req,"{link_up}");
   }
+  if(!session.webToken(fd))return ESP_FAIL;
   httpd_ws_frame_t f = {};
   f.type = HTTPD_WS_TYPE_TEXT;
   if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK) return ESP_FAIL;  // query length
@@ -255,9 +313,10 @@ static esp_err_t ws_handler(httpd_req_t *req) {
   uint8_t buf[201] = {0};
   f.payload = buf;
   if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) return ESP_FAIL;
-  watch.received(httpd_req_to_sockfd(req));  // a WS frame (e.g. the deck's 1 Hz heartbeat) arrived
   if (f.type != HTTPD_WS_TYPE_TEXT || !f.final || memchr(buf, 0, f.len)) return ESP_FAIL;
-  if (!serial_mux_client_input((const char *)buf, httpd_req_to_sockfd(req))) {
+  if(!session.received(fd))return ESP_FAIL;
+  watch.received(fd);
+  if (!serial_mux_client_input((const char *)buf, fd)) {
     const char denied[] = "{pilot_busy}";
     httpd_ws_frame_t reply = {};
     reply.type = HTTPD_WS_TYPE_TEXT;
@@ -268,41 +327,49 @@ static esp_err_t ws_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-struct WsMsg { int fd; size_t len; char data[201]; };
+struct WsMsg { uint32_t generation; size_t len; char data[201]; };
 
 static void ws_send_job(void *arg) {
   WsMsg *m = (WsMsg *)arg;
   // This job runs on the httpd task after ws_broadcast queued it. The fd may
   // have closed (and possibly been reused) in the interim, so only send if it
   // is still a live WebSocket client.
-  if (httpd_ws_get_fd_info(ws_hd, m->fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
+  const int fd=session.webFd(m->generation);
+  if (fd>=0 && httpd_ws_get_fd_info(ws_hd, fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
     httpd_ws_frame_t f = {};
     f.type = HTTPD_WS_TYPE_TEXT;
     f.payload = (uint8_t *)m->data;
     f.len = m->len;
-    served(httpd_ws_send_frame_async(ws_hd, m->fd, &f));
+    served(httpd_ws_send_frame_async(ws_hd, fd, &f));
   }
   free(m);
 }
 
 void ws_broadcast(const char *json, size_t len) {
   if (!ws_hd || len > 200) return;
-  int fds[decltype(watch)::Slots];
-  watch.copyClients(fds);
-  for (int fd : fds) {
-    if (fd == -1) continue;
-    WsMsg *m = (WsMsg *)malloc(sizeof(WsMsg));
-    if (!m) return;
-    m->fd = fd;
-    m->len = len;
-    memcpy(m->data, json, len);
-    m->data[len] = 0;
-    if (httpd_queue_work(ws_hd, ws_send_job, m) != ESP_OK) free(m);
-  }
+  const auto generation=session.webToken();
+  if(!generation)return;
+  WsMsg *m=(WsMsg*)malloc(sizeof(WsMsg));
+  if(!m)return;
+  m->generation=generation;m->len=len;memcpy(m->data,json,len);m->data[len]=0;
+  if(httpd_queue_work(ws_hd,ws_send_job,m)!=ESP_OK)free(m);
+}
+
+static void session_shutdown_job(void* arg){
+  const auto generation=uint32_t(uintptr_t(arg));
+  // Runs on the WS server task, the same task as the close callback. Check
+  // the generation here so an old queued shutdown cannot close a reused fd.
+  const int fd=session.closingFd(generation);
+  if(fd>=0 && shutdown(fd,SHUT_RDWR)!=0)session.retryJob(generation);
 }
 
 void servers_watchdog() {
   const uint32_t now = millis();
+  if(ws_hd){
+    const auto token=session.expiredJob(6000);
+    if(token && httpd_queue_work(ws_hd,session_shutdown_job,(void*)uintptr_t(token))!=ESP_OK)
+      session.retryJob(token);
+  }
   if (!camera_ready.load() && now - last_init_attempt >= 5000) {
     last_init_attempt = now;
     camera_ready.store(camera_init());
@@ -341,6 +408,8 @@ void servers_init() {
     u.uri = "/health";  u.handler = health_handler;  httpd_register_uri_handler(web_hd, &u);
     wifi_setup_register(web_hd);
   }
+  // Never evict the admitted stream or control socket for an extra client.
+  cfg.lru_purge_enable=false;
   cfg.server_port = STREAM_PORT;
   cfg.ctrl_port = 32769;
   cfg.max_open_sockets = 2;  // one long-lived MJPEG viewer + a spare

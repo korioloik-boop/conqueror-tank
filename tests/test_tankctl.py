@@ -26,5 +26,7 @@ def test_modes_complete():
 
 def test_ws_url_with_and_without_token():
     from tankctl import ws_url
-    assert ws_url("conqueror.local", "") == "ws://conqueror.local:82/ws"
-    assert ws_url("1.2.3.4", "abc") == "ws://1.2.3.4:82/ws?k=abc"
+    sid="a"*32
+    assert ws_url("conqueror.local","",sid)=="ws://conqueror.local:82/ws?sid="+sid
+    assert ws_url("1.2.3.4","abc",sid)=="ws://1.2.3.4:82/ws?sid="+sid+"&k=abc"
+    assert ws_url("conqueror.local","")!=ws_url("conqueror.local","")

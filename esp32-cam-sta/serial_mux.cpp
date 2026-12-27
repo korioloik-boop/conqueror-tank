@@ -15,6 +15,7 @@ static SemaphoreHandle_t tx_mux;
 static PilotLease pilot;
 static constexpr int tcp_source = -2;
 static bool stopPending = true;
+static bool legacy_owned=false;
 // Stock heartbeat contract with the app
 static unsigned long hb_sent_at = 0;
 static uint8_t hb_missed = 0;
@@ -63,7 +64,7 @@ bool serial_mux_client_input(const char *blob, int source) {
   const uint32_t now = millis();
   if (pilot.expired(now, DEADMAN_MS)) revoke_locked();
   bool ok = false;
-  if (n == 100) { revoke_locked(); ok = true; } // emergency stop from any authenticated client
+  if (n == 100) { revoke_locked(); ok = true; } // emergency stop from the admitted controller
   else if (n == 121) {
     if (!stopPending && pilot.refresh(source, now, DEADMAN_MS)) ok = uno_write_locked(blob);
   } else if (motion && stopped) {
@@ -72,8 +73,8 @@ bool serial_mux_client_input(const char *blob, int source) {
     if (!stopPending && (pilot.owner == PilotLease::none || pilot.owner == source) &&
         uno_write_locked(blob)) { pilot.acquire(source, now); ok = true; }
   } else {
-    // All clients may request read-only sensor data. Commands changing modes or
-    // actuator state belong to the current pilot (or an idle unit).
+    // Only the admitted transport reaches this function. Preserve the existing
+    // independent pilot lease for motion and actuator/sensor commands.
     if (!stopPending && ((n >= 21 && n <= 23) ||
         pilot.owner == PilotLease::none || pilot.owner == source)) ok = uno_write_locked(blob);
   }
@@ -81,7 +82,9 @@ bool serial_mux_client_input(const char *blob, int source) {
   return ok;
 }
 void serial_mux_client_closed(int source) {
-  if (xSemaphoreTake(tx_mux, pdMS_TO_TICKS(20)) != pdTRUE) return;
+  // Closure must finish revocation before the session gate admits another
+  // source. This mutex covers only bounded, nonblocking serial writes/state.
+  if (xSemaphoreTake(tx_mux, portMAX_DELAY) != pdTRUE) return;
   if (pilot.owner == source) revoke_locked();
   xSemaphoreGive(tx_mux);
 }
@@ -95,23 +98,19 @@ void serial_mux_init() {
 }
 
 void serial_mux_pump() {
-  // Accept one hotspot client at a time (stock behavior)
-  if (!cmd_client || !cmd_client.connected()) {
-    NetworkClient nc = tcp.accept();
-    if (nc) {
-      // The NetworkServer bind to 192.168.4.1 does not hold under dual-stack
-      // lwIP (the address is wiped to the wildcard), so enforce hotspot-only
-      // here: port 100 is unauthenticated, so LAN peers must be refused.
-      IPAddress rip = nc.remoteIP();
-      if (rip[0] != 192 || rip[1] != 168 || rip[2] != 4) {
-        nc.stop();
-      } else {
-        if (cmd_client) { cmd_client.stop(); serial_mux_client_closed(tcp_source); }
-        cmd_client = nc;
-        rx_tcp = "";
-        hb_missed = 0; hb_answered = true; hb_sent_at = millis();
-        Serial.println("[cmd client connected]");
-      }
+  // Legacy TCP and cockpit WS share the same exclusion gate. Close rejected
+  // connections rather than queueing an implicit takeover.
+  if(legacy_owned && !cmd_client.connected()){
+    cmd_client.stop();serial_mux_client_closed(tcp_source);operator_legacy_release();legacy_owned=false;
+  }
+  NetworkClient nc=tcp.accept();
+  if(nc){
+    IPAddress rip=nc.remoteIP();
+    if(legacy_owned || rip[0]!=192 || rip[1]!=168 || rip[2]!=4 || !operator_legacy_claim())nc.stop();
+    else{
+      cmd_client=nc;legacy_owned=true;rx_tcp="";
+      hb_missed=0;hb_answered=true;hb_sent_at=millis();
+      Serial.println("[cmd client connected]");
     }
   }
 
@@ -142,13 +141,12 @@ void serial_mux_pump() {
     if (WiFi.softAPgetStationNum() == 0) cmd_client.stop();
   }
 
-  // Stop the tank the moment the app client goes away (stock behavior)
-  static bool was_connected = false;
-  bool now_connected = cmd_client && cmd_client.connected();
-  if (was_connected && !now_connected) serial_mux_client_closed(tcp_source);
-  was_connected = now_connected;
+  if(legacy_owned && !cmd_client.connected()){
+    cmd_client.stop();serial_mux_client_closed(tcp_source);operator_legacy_release();legacy_owned=false;
+  }
+  const bool now_connected=legacy_owned;
 
-  // UNO bytes -> blobs -> every controller (app, WS clients, USB log)
+  // UNO bytes -> blobs -> sole controller (legacy app OR cockpit) and USB log
   for (int i=0; i<128 && Serial2.available(); ++i) {
     char ch = Serial2.read();
     if (ch == '{') rx_uno = "{";

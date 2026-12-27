@@ -12,12 +12,19 @@ Mouse and stick magnitude does not set camera speed. Brief direction requests
 are converted to bounded N5 angle targets without catching up on delayed ticks.
 Releasing input lets the firmware settle at the most recently requested target.
 
+## Session
+
+One active cockpit, no spectators. Click **Disconnect** to release live access.
+A rejected tab displays **SESSION BUSY** and never retries on its own; after
+the previous operator disconnects, click **Retry session**. A new session starts
+with fresh input and no command replay. See [session details](SESSION.md).
+
 ## Input profiles
 
 Choose one at a time. Touch is the initial choice on coarse-pointer screens;
 otherwise Keyboard. Changing profiles stops a running manual command; gamepad
 reconnect or focus loss requires all sticks and buttons to return to neutral.
-The STOP button and Space are always available. Stale video, lost socket,
+The STOP button and Space are available to the admitted operator. Stale video, lost socket,
 page blur/hide and pointer capture/fullscreen exit clear pending input. The
 existing independent firmware and proxy pilot leases are unchanged.
 
@@ -52,7 +59,7 @@ capture is unavailable use the explicit touch or standard gamepad mode.
 Toggle **Diagnostics** in the header or append `diag=1` to the URL. The panel
 compares capture/send and receive/presentation-opportunity FPS, windowed
 ESP send-age p95 bucket, internal heap/PSRAM, STA signal and link state.
-Expanded detail links the metrics to actual error/memory counts. The proxy
+Expanded detail links the metrics to actual error/memory counts. The active session can query the device. The proxy
 forwards the existing bounded `/video-diag` read and keeps its token server-side.
 On the camera's own page the poll is same-origin; when reaching the camera
 cross-origin from another arbitrary web origin, browser policy may leave

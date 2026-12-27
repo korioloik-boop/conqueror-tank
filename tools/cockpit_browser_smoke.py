@@ -7,6 +7,7 @@ import argparse, asyncio, json, base64, tempfile, subprocess, socket
 from pathlib import Path
 from aiohttp import web, ClientSession
 from mock_tank import FRAME, diagnostic_snapshot, _counts, _lock
+import tank_proxy as bridge
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--chrome",required=True,type=Path,help="installed Chromium/headless shell executable")
@@ -31,30 +32,53 @@ def consecutive_sockets():
 
 
 async def main():
+  device=bridge.Operator()
   async def home(r):return web.FileResponse(ROOT/"deck/index.html")
   async def stream(r):
+    lease=device.start_stream(r.query.get("sid"))
     s=web.StreamResponse(headers={"Content-Type":"multipart/x-mixed-replace; boundary=frame","Access-Control-Allow-Origin":"*"})
-    await s.prepare(r)
     try:
-      while True:
+      await s.prepare(r)
+      while device.owns(lease):
         with _lock:_counts["captured"]+=1
         await s.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"%len(image)+image)
         with _lock:_counts["sent"]+=1
         await asyncio.sleep(.1)
-    except (ConnectionResetError,asyncio.CancelledError):return s
-  async def diag(r):return web.json_response(diagnostic_snapshot())
+    except (ConnectionResetError,asyncio.CancelledError):pass
+    finally:device.end_stream(lease)
+    return s
+  async def diag(r):
+    with device.http_permit(r):return web.json_response(diagnostic_snapshot())
   async def websocket(r):
-    s=web.WebSocketResponse();await s.prepare(r);await s.send_str("{link_up}")
-    async for m in s:
-      if m.data=="{Heartbeat}":continue
-      try: commands.append(json.loads(m.data))
-      except (ValueError,TypeError):pass
+    lease=device.claim(r.query.get("sid"))
+    s=web.WebSocketResponse();await s.prepare(r)
+    if lease is None:
+      await s.send_str("{session_busy}");await s.close();return s
+    device.activate(lease)
+    try:
+      await s.send_str("{link_up}")
+      async for m in s:
+        if m.data=="{Heartbeat}":continue
+        try:commands.append(json.loads(m.data))
+        except (ValueError,TypeError):pass
+    finally:device.control_closed(lease)
     return s
   app=web.Application()
   for path,fn in [("/",home),("/stream",stream),("/video-diag",diag),("/ws",websocket)]:app.router.add_get(path,fn)
   runner=web.AppRunner(app,access_log=None,shutdown_timeout=.1);await runner.setup()
   port,sockets=consecutive_sockets()
   for sock in sockets:await web.SockSite(runner,sock).start()
+  bridge.TANK="127.0.0.1";bridge.WEB_PORT=port;bridge.STREAM_PORT=port+1;bridge.WS_PORT=port+2;bridge.TOKEN="synthetic-key"
+  proxy=web.Application();operator=bridge.Operator();proxy[bridge.OPERATOR]=operator
+  for path,fn in [("/",bridge.index),("/stream",bridge.stream),("/video-diag",bridge.video_diag),("/ws",bridge.ws)]:proxy.router.add_get(path,fn)
+  proxy_runner=web.AppRunner(proxy,access_log=None,shutdown_timeout=.1);await proxy_runner.setup()
+  proxy_site=web.TCPSite(proxy_runner,"127.0.0.1",0);await proxy_site.start()
+  proxy_port=proxy_site._server.sockets[0].getsockname()[1]
+  async def drained():
+    for _ in range(60):
+      if operator.current is None and device.current is None:return
+      await asyncio.sleep(.1)
+    raise AssertionError("Session did not drain")
   chrome=args.chrome.resolve()
   with tempfile.TemporaryDirectory() as profile:
     p=subprocess.Popen([str(chrome),"--headless","--no-sandbox","--disable-dev-shm-usage","--disable-background-networking","--disable-component-update","--no-first-run","--disable-sync","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,"--window-size=1440,900","about:blank"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -99,13 +123,14 @@ async def main():
             (args.screenshots/name).write_bytes(base64.b64decode(r["data"]))
           await call("Runtime.enable");await call("Page.enable")
           await call("Page.addScriptToEvaluateOnNewDocument",{"source":"window.__pads=[];Object.defineProperty(navigator,'getGamepads',{value:()=>window.__pads});"})
-          await call("Page.navigate",{"url":f"http://127.0.0.1:{port}/?proxy=1&diag=1"})
+          await call("Page.navigate",{"url":f"http://127.0.0.1:{proxy_port}/?proxy=1&diag=1"})
           await call("Page.bringToFront")
           await until("typeof canPilot==='function' && canPilot()")
           await until("document.getElementById('captureFps').textContent.endsWith('fps')")
           print("browser video/diagnostics",await ev("[captureFps.textContent,sendFps.textContent,rxFps.textContent,displayFps.textContent]"),flush=True)
+          start=len(commands)
           await click("#centerbtn");await asyncio.sleep(.2)
-          assert commands[-1]["N"]==5 and commands[-1]["D1"]==3
+          assert any(c.get("N")==5 and c.get("D1")==3 for c in commands[start:])
           await key("w","KeyW",87);await asyncio.sleep(.15)
           assert any(c.get("N")==120 and c.get("D1")==128 for c in commands)
           await key("w","KeyW",87,True);await asyncio.sleep(.15)
@@ -155,6 +180,42 @@ async def main():
           assert await ev("gpMode")=="simplified"
           await ev("__pads=[]")
           await click('button[data-profile="keyboard"]')
+          # Actual second page, separate random ID, through the real proxy.
+          target=await call("Target.createTarget",{"url":f"http://127.0.0.1:{proxy_port}/?proxy=1&diag=1"})
+          tablist=await (await client.get(f"http://127.0.0.1:{debug}/json/list")).json()
+          second=next(t for t in tablist if t["id"]==target["targetId"])
+          async with client.ws_connect(second["webSocketDebuggerUrl"]) as ws2:
+            seq2=0
+            async def ev2(expression):
+              nonlocal seq2
+              seq2+=1
+              await ws2.send_json({"id":seq2,"method":"Runtime.evaluate","params":{"expression":expression,"returnByValue":True}})
+              while True:
+                j=await ws2.receive_json()
+                if j.get("id")==seq2:return j["result"]["result"].get("value")
+            async def until2(expression):
+              for _ in range(80):
+                if await ev2(expression):return
+                await asyncio.sleep(.1)
+              raise AssertionError(expression)
+            await until2("document.getElementById('lamp')?.textContent==='SESSION BUSY'")
+            assert await ev("wsUp")
+            assert await ev2("!wsUp && !wantsSession && videoAbort===null")
+            assert await ev2("sid")!=await ev("sid")
+            # Closing the original does not automatically transfer to the rejected tab.
+            await ev("disconnectSession()")
+            await drained()
+            await asyncio.sleep(.2)
+            assert await ev2("!wsUp && !wantsSession")
+            count=len([c for c in commands if c["N"] in (102,120,121)])
+            await ev2("document.getElementById('sessionBtn').click()")
+            await until2("wsUp&&videoFresh")
+            assert len([c for c in commands if c["N"] in (102,120,121)])==count
+            await ev2("disconnectSession()")
+            await drained()
+          await call("Target.closeTarget",{"targetId":target["targetId"]})
+          await call("Page.bringToFront")
+          print("Two real tabs: refusal, explicit release/Retry, no replay",flush=True)
           await call("Emulation.setDeviceMetricsOverride",{"width":390,"height":844,"deviceScaleFactor":1,"mobile":True})
           await call("Emulation.setTouchEmulationEnabled",{"enabled":True})
           await call("Page.reload");await until("typeof canPilot==='function' && canPilot()")
@@ -165,6 +226,7 @@ async def main():
           await screenshot("cockpit-mobile-mock.png")
           await call("Emulation.setTouchEmulationEnabled",{"enabled":False})
           await call("Emulation.clearDeviceMetricsOverride")
+          await ev("disconnectSession()");await drained()
           await call("Page.navigate",{"url":f"http://127.0.0.1:{port}/?diag=1"})
           await until("typeof canPilot==='function' && canPilot()")
           await until("captureFps.textContent.endsWith('fps')")
@@ -172,6 +234,6 @@ async def main():
           assert not errors,errors[:1]
           print("Real browser: direct + proxy, desktop, responsive phone, WS keyboard, synthetic standard DS4 neutral/disconnect, Square Center and Triangle STOP; pointer-lock="+str(physical_capture),flush=True)
     finally:
-      p.terminate();p.wait(timeout=8);await runner.cleanup()
+      p.terminate();p.wait(timeout=8);await proxy_runner.cleanup();await runner.cleanup()
 
 asyncio.run(main())

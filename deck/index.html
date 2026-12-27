@@ -131,6 +131,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
       <button type="button" data-profile="gamepad" aria-pressed="false">DualShock 4</button>
       <button type="button" data-profile="touch" aria-pressed="false">Touch</button>
     </div>
+    <button id="sessionBtn" title="Release or establish this cockpit session">Disconnect</button>
     <button id="diagToggle" aria-controls="videoDiag" aria-pressed="false">Diagnostics</button>
     <button id="fullscreenBtn" aria-pressed="false">⌗ Fullscreen</button>
     <button id="stopbtn">STOP</button>
@@ -204,34 +205,33 @@ input[type=range] {width:100%;accent-color:var(--accent);}
 "use strict";
 const q = new URLSearchParams(location.search);
 const K = q.get("k") || "";
-const kq = K ? "?k=" + encodeURIComponent(K) : "";
+// Create a new random identifier for each document, NOT localStorage/cookies:
+// tabs of the same authenticated browser must still compete for one operator.
+let sid="";
+try {sid=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");}catch(_){}
+const directQuery=new URLSearchParams({sid});
+if(K)directQuery.set("k",K);
+const sq="?sid="+sid, kq="?"+directQuery.toString();
 let streamUrl, wsUrl, captureUrl, snapUrl, snapsUrl, diagUrl;
 if (q.get("proxy") !== null) {
-  // Same-origin relative paths, served by a multiplexing proxy that fans one
-  // camera connection out to every viewer. Auth is handled out-of-band so no
-  // token ever rides in these URLs: Tailscale gates the remote proxy, and
-  // deck_server sets an HttpOnly session cookie for LAN (sent automatically with
-  // these same-origin requests, incl. the img stream and the ws upgrade).
+  // Same-origin proxy preserves browser secure-context support. The access
+  // token stays server-side; only the ephemeral per-page SID crosses this hop.
   const wsProto = location.protocol === "https:" ? "wss" : "ws";
-  streamUrl = "/stream";
-  wsUrl = `${wsProto}://${location.host}/ws`;
-  captureUrl = "/capture";
-  diagUrl = "/video-diag";
-  snapUrl = "/snap";
-  snapsUrl = "/snaps";
+  streamUrl = "/stream"+sq;
+  wsUrl = `${wsProto}://${location.host}/ws${sq}`;
+  captureUrl = "/capture"+sq;
+  diagUrl = "/video-diag"+sq;
+  snapUrl = "/snap"+sq;
+  snapsUrl = "/snaps"; // saved gallery, not a live spectator endpoint
 } else {
-  // Direct: from the camera itself derive endpoints from our own origin; served
-  // from elsewhere, pass ?cam=<camera-host> to target its fixed ports.
-  const camHost = q.get("cam") || location.hostname;
-  const port = q.get("cam") ? 80 : Number(location.port || 80);
-  streamUrl = `http://${camHost}:${port + 1}/stream${kq}`;
-  wsUrl = `ws://${camHost}:${port + 2}/ws${kq}`;
-  captureUrl = `http://${camHost}:${port}/capture${kq}`;
-  diagUrl = `http://${camHost}:${port}/video-diag${kq}`;
-  // Snapshots are saved by the deck server (tools/deck_server.py) that served
-  // this page; it grabs the capture from ?cam and saves to a folder on the host.
-  snapUrl = `/snap?cam=${encodeURIComponent(camHost)}${K ? "&k=" + K : ""}`;
-  snapsUrl = `/snaps${K ? "?k=" + K : ""}`;
+  const camHost=q.get("cam")||location.hostname;
+  const port=q.get("cam")?80:Number(location.port||80);
+  streamUrl=`http://${camHost}:${port+1}/stream${kq}`;
+  wsUrl=`ws://${camHost}:${port+2}/ws${kq}`;
+  captureUrl=`http://${camHost}:${port}/capture${kq}`;
+  diagUrl=`http://${camHost}:${port}/video-diag${kq}`;
+  snapUrl="/snap"+kq;
+  snapsUrl="/snaps";
 }
 
 const feed = document.getElementById("feed");
@@ -322,7 +322,7 @@ async function updateDiagnostics(epoch) {
   const controller = new AbortController(); diagAbort=controller;
   const timeout=setTimeout(()=>controller.abort(),2500);
   try {
-    if(!document.hidden) {
+    if(!document.hidden && wsUp) {
       const r=await fetch(diagUrl,{cache:"no-store",signal:controller.signal});
       if(!r.ok) throw Error("device telemetry unavailable");
       const j=await r.json(); if(epoch===diagEpoch)showDeviceDiag(j);
@@ -368,6 +368,7 @@ function headerEnd(buf) {
   return -1;
 }
 async function loadStream() {
+  if(!wsUp)return;
   const epoch = ++videoEpoch;
   if (videoAbort) videoAbort.abort();
   const controller = new AbortController();
@@ -408,37 +409,90 @@ async function loadStream() {
     if (epoch === videoEpoch) {
       videoState(false, "VIDEO DISCONNECTED");
       halt(false);
-      setTimeout(() => { if (epoch === videoEpoch) loadStream(); }, 1200);
+      setTimeout(() => { if (epoch === videoEpoch && wsUp) loadStream(); }, 1200);
     }
   } finally { if (reader) { try { await reader.cancel(); } catch (_) {} } }
 }
 const vidReload = document.getElementById("vidreload");
 if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
-let ws = null, wsUp = false, pilotIntent = false, padNeedsNeutral = true;
-const lamp = document.getElementById("lamp");
-function linkState(ok, text) {
-  wsUp = ok; lamp.textContent = text; lamp.className = ok ? "ok" : "bad";
+let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true;
+let wantsSession=true,retryTimer=null,busy=false;
+const lamp=$("lamp"),sessionBtn=$("sessionBtn");
+function linkState(ok,text){
+  wsUp=ok;lamp.textContent=text;lamp.className=ok?"ok":"bad";
+  sessionBtn.textContent=wantsSession?"Disconnect":busy?"Retry session":"Connect";
 }
-function connect() {
-  try { ws = new WebSocket(wsUrl); }
-  catch (_) { linkState(false,"BAD WS URL"); return; }
-  ws.onopen = () => linkState(!proxyMode, proxyMode ? "CONNECTING" : "LINK UP");
-  ws.onclose = () => { linkState(false,"LINK DOWN"); resetIntent(); invalidateTarget(); setTimeout(connect, 1500); };
-  ws.onmessage = (e) => {
-    if (e.data === "{link_up}") { linkState(true,"LINK UP"); return; }
-    if (e.data === "{link_down}") { linkState(false,"LINK DOWN"); resetIntent(); invalidateTarget(); return; }
-    if (e.data === "{pilot_busy}") { resetIntent(); invalidateTarget(); toast("Pilot busy or command rejected"); return; }
-    const m = /\{d_(\d+)\}/.exec(e.data);
-    if (m) {
-      const cm = Number(m[1]);
-      const el = document.getElementById("dist");
-      el.textContent = cm + " cm";
-      el.className = cm < 25 ? "near" : "";
+function stopVideo(label){
+  ++videoEpoch;
+  if(videoAbort)videoAbort.abort();
+  if(diagAbort)diagAbort.abort();
+  videoAbort=null;diagPrevious=null;viewerPrevious=null;
+  imageBusy=false;lastDecoded=0;openedAt=0;
+  if(imageUrl){URL.revokeObjectURL(imageUrl);imageUrl=null;}
+  feed.removeAttribute("src");
+  videoState(false,label);clearDeviceDiag();
+}
+function lostLink(label){
+  resetIntent();invalidateTarget();stopVideo("VIDEO WAITING");
+  linkState(false,label);
+}
+function retryLink(){
+  if(!wantsSession||document.hidden||retryTimer!==null)return;
+  retryTimer=setTimeout(()=>{retryTimer=null;if(wantsSession&&!document.hidden)connect();},1500);
+}
+function disconnectSession(){
+  wantsSession=false;busy=false;
+  if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
+  halt(); // release any active pilot before the control socket closes
+  const sock=ws;ws=null;
+  if(sock)sock.close();
+  lostLink("DISCONNECTED");
+}
+function connect(){
+  if(!wantsSession||ws)return;
+  if(!sid){wantsSession=false;linkState(false,"SESSION ID UNAVAILABLE");return;}
+  let sock,admitted=false;
+  try{sock=new WebSocket(wsUrl);}catch(_){wantsSession=false;linkState(false,"BAD WS URL");return;}
+  ws=sock;linkState(false,"CONNECTING");
+  sock.onopen=()=>{if(ws===sock)linkState(false,"WAITING FOR SESSION");};
+  sock.onclose=()=>{
+    if(ws!==sock)return;
+    ws=null;
+    // A close before explicit admission might be a busy/full server whose
+    // WS status was lost. Never silently retry a rejected/unconfirmed
+    // candidate until it eventually takes another operator's place.
+    if(!admitted && wantsSession){
+      wantsSession=false;lostLink("SESSION UNAVAILABLE");return;
     }
+    lostLink(busy?"SESSION BUSY":wantsSession?"LINK DOWN • retrying":"DISCONNECTED");
+    retryLink();
+  };
+  sock.onmessage=e=>{
+    if(ws!==sock)return;
+    if(e.data==="{session_busy}"){
+      // A refused tab does not poll video or repeatedly attempt takeover.
+      wantsSession=false;busy=true;lostLink("SESSION BUSY");toast("Another cockpit is active. Disconnect it, then retry.");sock.close();return;
+    }
+    if(e.data==="{link_up}"){
+      if(wsUp)return;
+      admitted=true;linkState(true,"SESSION CONNECTED");
+      resetIntent();loadStream();return;
+    }
+    if(e.data==="{link_down}"){
+      lostLink("LINK DOWN");sock.close();return;
+    }
+    if(!wsUp)return;
+    if(e.data==="{pilot_busy}"){resetIntent();invalidateTarget();toast("Command rejected");return;}
+    const m=/\{d_(\d+)\}/.exec(e.data);
+    if(m){const cm=Number(m[1]);const el=$("dist");el.textContent=cm+" cm";el.className=cm<25?"near":"";}
   };
 }
-connect();
+sessionBtn.onclick=()=>{
+  if(wantsSession){disconnectSession();return;}
+  if(ws)return; // draining rejected socket; retry after its close event
+  busy=false;wantsSession=true;connect();
+};
 
 function send(o) {
   if (!wsUp || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 1024) return false;
@@ -492,9 +546,9 @@ setInterval(() => { if (wsUp && ws.readyState === WebSocket.OPEN) ws.send("{Hear
 setInterval(() => {
   if (pilotIntent && (!canPilot() || !send({H:"t",N:121}))) halt();
 }, 350);
-if (!proxyMode) setInterval(() => send({ H: "d", N: 21, D1: 2 }), 700);
+setInterval(() => send({ H: "d", N: 21, D1: 2 }), 700);
 setInterval(() => {
-  if (performance.now() - (lastDecoded || openedAt) > 4000) {
+  if (wsUp && performance.now() - (lastDecoded || openedAt) > 4000) {
     videoState(false, "VIDEO STALE - STOPPED");
     halt(); loadStream();
   }
@@ -516,8 +570,8 @@ for (const b of document.querySelectorAll("#pad button")) {
 document.getElementById("stopbtn").onclick = () => halt(true);
 
 // Stop the tank if the operator leaves the page while a drive is latched.
-document.addEventListener("visibilitychange", () => { if (document.hidden) halt(); });
-addEventListener("pagehide", () => halt());
+document.addEventListener("visibilitychange", () => { if (document.hidden) halt(); else if(wantsSession&&!ws)connect(); });
+addEventListener("pagehide", disconnectSession);
 addEventListener("blur", () => halt());
 
 // Modes. STANDBY (m=0) sends stop and leaves nothing highlighted.
@@ -728,6 +782,7 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove("show"), 1600);
 }
 async function snap() {
+  if(!wsUp){toast("Connect a cockpit session first");return;}
   try {
     if (!proxyMode) {
       const r = await fetch(captureUrl, {cache:"no-store"});
@@ -905,7 +960,7 @@ selectProfile(typeof matchMedia==="function"&&matchMedia("(pointer:coarse)").mat
 drawTarget();
 if(q.get("diag")==="1")setDiagnostics(true);
 requestAnimationFrame(gpPoll);
-loadStream();
+connect();
 </script>
 </body>
 </html>
