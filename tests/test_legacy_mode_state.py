@@ -25,7 +25,7 @@ class LegacyModeStateTests(unittest.TestCase):
     def setUpClass(cls):
         cls.work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.work.cleanup)
-        source = (SKETCH / "ApplicationFunctionSet_xxx0.cpp").read_text()
+        source = (SKETCH / "ApplicationFunctionSet_xxx0.cpp").read_text(encoding="utf-8")
         harness = r"""
 #include <cstdint>
 #include <cassert>
@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
 }
 """
         unit = Path(cls.work.name) / "legacy_modes.cpp"
-        unit.write_text(harness)
+        unit.write_text(harness, encoding="utf-8")
         cls.binary = Path(cls.work.name) / ("legacy_modes.exe" if os.name == "nt" else "legacy_modes")
         subprocess.run([os.environ.get("CXX") or "c++", "-std=c++17",
                         "-Wall", "-Wextra", "-Werror", str(unit),
