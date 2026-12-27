@@ -132,7 +132,12 @@ public:
 #if _Test_DeviceDriverSet
   void DeviceDriverSet_ULTRASONIC_Test(void);
 #endif
-  void DeviceDriverSet_ULTRASONIC_Get(uint16_t *ULTRASONIC_Get /*out*/);
+  // Start schedules at most one measurement; Tick collects an ISR result
+  // or the 12 ms timeout. Distance is a cached value, never a blocking read.
+  bool Start(uint16_t intervalMs);
+  void Tick();
+  bool Pending() const;
+  uint16_t Distance() const;
 
 private:
 #define TRIG_PIN 13      // Arduino pin tied to trigger pin on the ultrasonic sensor.

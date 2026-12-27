@@ -17,6 +17,7 @@
 #include "RemoteLease.h"
 #include "LightingState.h"
 #include "ManualDriveRamp.h"
+#include "PeripheralSchedule.h"
 
 
 #define _is_print 1
@@ -145,13 +146,11 @@ void ApplicationFunctionSet::ManualMotionTick(void)
   }
 }
 
-bool ApplicationFunctionSet_ConquerorCarLeaveTheGround(void);
 void ApplicationFunctionSet_ConquerorCarLinearMotionControl(ConquerorCarMotionControl direction, uint8_t directionRecord, uint8_t speed, uint8_t Kp, uint8_t UpperLimit);
 void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionControl direction, uint8_t is_speed);
 
 void ApplicationFunctionSet::ApplicationFunctionSet_Init(void)
 {
-  bool res_error = true;
   Serial.begin(9600);
   AppVoltage.DeviceDriverSet_Voltage_Init();
   AppMotor.DeviceDriverSet_Motor_Init();
@@ -160,33 +159,16 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Init(void)
   AppRBG_LED.DeviceDriverSet_RBGLED_Init(20);
   AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Init();
   AppITR20001.DeviceDriverSet_ITR20001_Init();
-  res_error = AppMPU6050getdata.MPU6050_dveInit();
-  AppMPU6050getdata.MPU6050_calibration();
-
-
-  while (Serial.read() >= 0)
-  {
-    /*Clear serial port buffer...*/
-  }
+  AppMPU6050getdata.Begin();
   Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
+  // Prime the caches and launch the first echo. No calibration wait or
+  // unbounded serial-drain loop before accepting ordinary commands.
+  ApplicationFunctionSet_SensorDataUpdate();
+  // Preserve the boot input reset, but discard only the current buffered
+  // bytes instead of waiting for a continuously arriving stream to stop.
+  for (int pending = Serial.available(); pending > 0; --pending) Serial.read();
 }
 
-/*ITR20001 Check if the car leaves the ground*/
-static bool ApplicationFunctionSet_ConquerorCarLeaveTheGround(void)
-{
-  if (AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_R() > Application_FunctionSet.TrackingDetection_V &&
-      AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_M() > Application_FunctionSet.TrackingDetection_V &&
-      AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_L() > Application_FunctionSet.TrackingDetection_V)
-  {
-    Application_FunctionSet.Car_LeaveTheGround = false;
-    return false;
-  }
-  else
-  {
-    Application_FunctionSet.Car_LeaveTheGround = true;
-    return true;
-  }
-}
 /*
   Straight line movement control：For dual-drive motors, due to frequent motor coefficient deviations and many external interference factors, 
   it is difficult for the car to achieve relative Straight line movement. For this reason, the feedback of the yaw control loop is added.
@@ -372,58 +354,35 @@ static void ApplicationFunctionSet_ConquerorCarMotionControl(ConquerorCarMotionC
 */
 void ApplicationFunctionSet::ApplicationFunctionSet_SensorDataUpdate(void)
 {
-  { /*Battery voltage status update*/
-    static unsigned long VoltageData_time = 0;
-    static uint8_t VoltageData_number = 1;
-    if (millis() - VoltageData_time > 10) //read and update the data per 10ms
-    {
-      VoltageData_time = millis();
-      VoltageData_V = AppVoltage.DeviceDriverSet_Voltage_getAnalogue();
-      if (VoltageData_V < VoltageDetection)
-      {
-        VoltageData_number++;
-        if (VoltageData_number == 250) //Continuity to judge the latest voltage value multiple
-        {
-          VoltageDetectionStatus = true;
-          VoltageData_number = 0;
-        }
-      }
-      else
-      {
-        VoltageDetectionStatus = false;
-      }
-    }
-  }
+  static peripheral::Periodic batterySchedule, lineSchedule;
+  static peripheral::BatteryLow batteryLow;
+  const uint32_t now = millis();
 
-  // { /*value updation for the ultrasonic sensor：for the Obstacle Avoidance mode*/
-  //   AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm /*out*/);
-  //   UltrasoundDetectionStatus = function_xxx(UltrasoundData_cm, 0, ObstacleDetection);
-  // }
-
-  { /*value updation for the IR sensors on the line tracking module：for the line tracking mode*/
+  // All consumers use the same coherent three-channel ADC snapshot.
+  if (lineSchedule.due(now, 10)) {
     TrackingData_R = AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_R();
-    TrackingDetectionStatus_R = function_xxx(TrackingData_R, TrackingDetection_S, TrackingDetection_E);
     TrackingData_M = AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_M();
-    TrackingDetectionStatus_M = function_xxx(TrackingData_M, TrackingDetection_S, TrackingDetection_E);
     TrackingData_L = AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_L();
+    TrackingDetectionStatus_R = function_xxx(TrackingData_R, TrackingDetection_S, TrackingDetection_E);
+    TrackingDetectionStatus_M = function_xxx(TrackingData_M, TrackingDetection_S, TrackingDetection_E);
     TrackingDetectionStatus_L = function_xxx(TrackingData_L, TrackingDetection_S, TrackingDetection_E);
-    //ITR20001 Check if the car leaves the ground
-    ApplicationFunctionSet_ConquerorCarLeaveTheGround();
+    Car_LeaveTheGround = !(TrackingData_R > TrackingDetection_V &&
+                            TrackingData_M > TrackingDetection_V &&
+                            TrackingData_L > TrackingDetection_V);
   }
 
-  //acquire timestamp
-  // static unsigned long Test_time;
-  // if (millis() - Test_time > 200)
-  // {
-  //   float gyro, yaw;
-  //   AppQMI8658C.QMI8658C_dveGetEulerAngles(&gyro, &yaw);
-  //   Serial.print("\t");
-  //   Serial.print(yaw);
-  //   Serial.print("\t  ");
-  //   Serial.println(gyro);
+  if (batterySchedule.due(now, 11)) {
+    VoltageData_V = AppVoltage.DeviceDriverSet_Voltage_getAnalogue();
+    VoltageDetectionStatus = batteryLow.sample(VoltageData_V < VoltageDetection);
+  }
 
-  //   Test_time = millis();
-  // }
+  AppULTRASONIC.Tick();
+  const auto mode = Application_ConquerorCarxxx0.Functional_Mode;
+  // Obstacle mode explicitly requests a fresh measurement at its existing
+  // check points. Other modes share the continuously refreshed range cache.
+  if (mode != ObstacleAvoidance_mode)
+    AppULTRASONIC.Start(mode == Follow_mode ? 60 : 200);
+  AppMPU6050getdata.Tick(mode == Standby_mode || mode == CMD_Programming_mode);
 }
 /*
   Startup operation requirement：
@@ -480,43 +439,43 @@ void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
     {
     case /* constant-expression */ 0 ... 49:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Red);
       break;
     case /* constant-expression */ 50 ... 99:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Black);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
       break;
     case /* constant-expression */ 100 ... 149:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Red);
       break;
     case /* constant-expression */ 150 ... 199:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Black);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
       break;
     case /* constant-expression */ 200 ... 249:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Red);
       break;
     case /* constant-expression */ 250 ... 299:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Red);
       break;
     case /* constant-expression */ 300 ... 349:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Black);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
       break;
     case /* constant-expression */ 350 ... 399:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Red);
       break;
     case /* constant-expression */ 400 ... 449:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Black);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
       break;
     case /* constant-expression */ 450 ... 499:
       /* code */
-      AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
+      AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Red);
       break;
     default:
       AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
@@ -533,10 +492,8 @@ void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
       {
         if (VoltageDetectionStatus == true)
         {
-          AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Red);
-          delay(30);
-          AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Black);
-          delay(30);
+          AppRBG_LED.DeviceDriverSet_RBGLED_Render(
+              peripheral::standbyRed(temp) ? CRGB::Red : CRGB::Black);
         }
         else
         {
@@ -572,25 +529,25 @@ void ApplicationFunctionSet::ApplicationFunctionSet_RGB(void)
     case /* constant-expression */ TraceBased_mode:
       /* code */
       {
-        AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Green);
+        AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Green);
       }
       break;
     case /* constant-expression */ ObstacleAvoidance_mode:
       /* code */
       {
-        AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Yellow);
+        AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Yellow);
       }
       break;
     case /* constant-expression */ Follow_mode:
       /* code */
       {
-        AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Blue);
+        AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Blue);
       }
       break;
     case /* constant-expression */ Rocker_mode:
       /* code */
       {
-        AppRBG_LED.DeviceDriverSet_RBGLED_xxx(0 /*Duration*/, 2 /*Traversal_Number*/, CRGB::Violet);
+        AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Violet);
       }
       break;
     default:
@@ -626,9 +583,9 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Tracking(void)
       ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
       return;
     }
-    int getAnaloguexxx_L = AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_L();
-    int getAnaloguexxx_M = AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_M();
-    int getAnaloguexxx_R = AppITR20001.DeviceDriverSet_ITR20001_getAnaloguexxx_R();
+    const int getAnaloguexxx_L = TrackingData_L;
+    const int getAnaloguexxx_M = TrackingData_M;
+    const int getAnaloguexxx_R = TrackingData_R;
 #if _Test_print
     static unsigned long print_time = 0;
     if (millis() - print_time > 500)
@@ -700,6 +657,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Tracking(void)
 */
 void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
 {
+  static bool waitingForEcho = false;
   if (Application_ConquerorCarxxx0.Functional_Mode == ObstacleAvoidance_mode)
   {
     static unsigned long timestamp = 0;
@@ -711,6 +669,8 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
     {
       ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
       en = false;
+      waitingForEcho = false;
+      AppULTRASONIC.Start(200);
       return;
     }
     else
@@ -721,8 +681,16 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
         { //In order to acquire a accurate data from the ultrasonic sensor, the device should keep still.(Stop the left and right movement when the ultrasonic sensor works)
           ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
         }
-        AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm /*out*/);
+        if (!waitingForEcho) {
+          waitingForEcho = AppULTRASONIC.Start(60);
+          return;
+        }
+        if (AppULTRASONIC.Pending()) return;
+        waitingForEcho = false;
+        UltrasoundData_cm = AppULTRASONIC.Distance();
         en_ULTRASONIC_Get = is_ULTRASONIC_Get;
+      } else {
+        AppULTRASONIC.Start(200); // keep N21 telemetry fresh between checks
       }
 #if _Test_print
       Serial.print("UltrasoundData_cm=");
@@ -782,6 +750,8 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Obstacle(void)
         }
       }
     }
+  } else {
+    waitingForEcho = false;
   }
 }
 
@@ -802,7 +772,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Follow(void)
     }
     else
     {
-      AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm /*out*/);
+      UltrasoundData_cm = AppULTRASONIC.Distance();
 #if _Test_print
       Serial.print("UltrasoundData_cm=");
       Serial.println(UltrasoundData_cm);
@@ -870,7 +840,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Standby(void)
       if (millis() - timestamp > 20)
       {
         timestamp = millis();
-        if (ApplicationFunctionSet_ConquerorCarLeaveTheGround() /* condition */)
+        if (Car_LeaveTheGround)
         {
           cout += 1;
         }
@@ -881,7 +851,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_Standby(void)
         if (cout > 10)
         {
           is_ED = false;
-          AppMPU6050getdata.MPU6050_calibration();
+          AppMPU6050getdata.RequestCalibration();
         }
       }
     }
@@ -1384,18 +1354,11 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
 */
 void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
 {
-  // Read at most once per 200 ms, even if several clients ask for telemetry.
-  static unsigned long updatedAt = 0;
-  static bool measured = false;
-  if (!measured || millis() - updatedAt >= 200) {
-    AppULTRASONIC.DeviceDriverSet_ULTRASONIC_Get(&UltrasoundData_cm /*out*/);
-    measured = true;
-    updatedAt = millis();
-  }
-  UltrasoundDetectionStatus = function_xxx(UltrasoundData_cm, 0, ObstacleDetection);
+  const uint16_t distance = AppULTRASONIC.Distance();
+  const bool obstacleDetected = function_xxx(distance, 0, ObstacleDetection);
   if (1 == is_get) //ultrasonic sensor  is_get Start     true：has obstacle / false: no obstable
   {
-    if (true == UltrasoundDetectionStatus)
+    if (obstacleDetected)
     {
 #if _is_print
       Serial.print('{' + CommandSerialNumber + "_true}");
@@ -1412,7 +1375,7 @@ void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
   {
 #if _is_print
     Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
-    Serial.print(UltrasoundData_cm); Serial.print('}');
+    Serial.print(distance); Serial.print('}');
 #endif
   }
 }

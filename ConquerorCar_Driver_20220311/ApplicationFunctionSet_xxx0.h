@@ -55,15 +55,13 @@ public: /*CMD*/
 
 private:
   /*Sensor Raw Value*/
-  volatile float VoltageData_V;        //Battery Voltage Value
-  volatile uint16_t UltrasoundData_mm; //Ultrasonic Sensor Value (mm)
-  volatile uint16_t UltrasoundData_cm; //Ultrasonic Sensor Value (cm)
-  volatile int TrackingData_L;         //Line Tracking Module Value (Left)
-  volatile int TrackingData_M;         //Line Tracking Module Value (Middle)
-  volatile int TrackingData_R;		   //Line Tracking Module Value (Right)
+  float VoltageData_V;        //Battery Voltage Value
+  uint16_t UltrasoundData_cm; //Ultrasonic Sensor Value (cm)
+  int TrackingData_L;         //Line Tracking Module Value (Left)
+  int TrackingData_M;         //Line Tracking Module Value (Middle)
+  int TrackingData_R;		   //Line Tracking Module Value (Right)
   /*Sensor Status*/
   boolean VoltageDetectionStatus = false;
-  boolean UltrasoundDetectionStatus = false;
   boolean TrackingDetectionStatus_R = false;
   boolean TrackingDetectionStatus_M = false;
   boolean TrackingDetectionStatus_L = false;

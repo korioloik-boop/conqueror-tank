@@ -1,83 +1,134 @@
-/*
- * @Author: ELEGOO
- * @Date: 2019-10-22 11:59:09
- * @LastEditTime: 2020-06-30 10:34:30
- * @LastEditors: Changhua
- * @Description: MPU6050 Data solution
- * @FilePath: 
- */
-
-#include "I2Cdev.h"
-#include "MPU6050.h"
-#include "Wire.h"
 #include "MPU6050_getdata.h"
-#include <stdio.h>
+#include "MPU6050.h"
+#include <Wire.h>
 #include <math.h>
 
-MPU6050 accelgyro;
-MPU6050_getdata MPU6050Getdata;
+namespace {
+constexpr uint8_t address = MPU6050_DEFAULT_ADDRESS;
 
-// static void MsTimer2_MPU6050getdata(void)
-// {
-//   sei();
-//   int16_t ax, ay, az, gx, gy, gz;
-//   accelgyro.getMotion6(&ax, &ay, &az, &gx, &gy, &gz); //Read the raw values of the six axes
-//   float gyroz = -(gz - MPU6050Getdata.gzo) / 131 * 0.005f;
-//   MPU6050Getdata.yaw += gyroz;
-// }
+// Wire waits have an AVR core timeout, not merely an application timeout
+// checked after the blocking call. No uninitialized data is used on failure.
+bool readRegisters(uint8_t reg, uint8_t *out, uint8_t count)
+{
+  Wire.clearWireTimeoutFlag();
+  Wire.beginTransmission(address);
+  Wire.write(reg);
+  if (Wire.endTransmission() != 0) return false;
+  if (Wire.requestFrom(address, count) != count || Wire.getWireTimeoutFlag()) {
+    while (Wire.available()) Wire.read(); // at most the just-requested bytes
+    return false;
+  }
+  for (uint8_t i = 0; i < count; ++i) out[i] = Wire.read();
+  return true;
+}
 
-bool MPU6050_getdata::MPU6050_dveInit(void)
+bool modifyRegister(uint8_t reg, uint8_t mask, uint8_t value)
+{
+  uint8_t old;
+  if (!readRegisters(reg, &old, 1)) return false;
+  Wire.beginTransmission(address);
+  Wire.write(reg);
+  Wire.write((old & ~mask) | value);
+  return Wire.endTransmission() == 0 && !Wire.getWireTimeoutFlag();
+}
+
+bool readGyroZ(int16_t &value)
+{
+  uint8_t data[2];
+  if (!readRegisters(MPU6050_RA_GYRO_ZOUT_H, data, sizeof(data))) return false;
+  value = int16_t(uint16_t(data[0]) << 8 | data[1]);
+  return true;
+}
+}
+
+void MPU6050_getdata::Begin()
 {
   Wire.begin();
-  uint8_t chip_id = 0x00;
-  uint8_t cout = 0;
-  do
-  {
-    chip_id = accelgyro.getDeviceID();
-    Serial.print("MPU6050_chip_id: ");
-    Serial.println(chip_id);
-    delay(10);
-    cout += 1;
-    if (cout > 10)
-    {
-      return true;
-    }
-  } while (chip_id == 0X00 || chip_id == 0XFF); //Ensure that the slave device is online（Wait forcibly to get the ID）
-  accelgyro.initialize();
-  // unsigned short times = 100; //Sampling times
-  // for (int i = 0; i < times; i++)
-  // {
-  //   gz = accelgyro.getRotationZ();
-  //   gzo += gz;
-  // }
-  // gzo /= times; //Calculate gyroscope offset
-  return false;
+  Wire.setWireTimeout(2500, true);
 }
-bool MPU6050_getdata::MPU6050_calibration(void)
-{
-  unsigned short times = 100; //Sampling times
-  for (int i = 0; i < times; i++)
-  {
-    gz = accelgyro.getRotationZ();
-    gzo += gz;
-  }
-  gzo /= times; //Calculate gyroscope offset
 
-  // gzo = accelgyro.getRotationZ();
-  return false;
+void MPU6050_getdata::RequestCalibration()
+{
+  // Boot calibration may already be in progress. Do not restart it.
+  if (phase != Ready) return;
+  phase = Calibrate;
+  sampleCount = 0;
+  sum = 0;
 }
+
+void MPU6050_getdata::Tick(bool stationary)
+{
+  if (phase == Ready || phase == Unavailable) return;
+  if (phase == Calibrate && !stationary) {
+    // Do not collect an offset across active movement.
+    sampleCount = 0;
+    sum = 0;
+    return;
+  }
+  if (!schedule.due(millis(), phase == Probe ? 10 : 2)) return;
+
+  // Preserve the stock MPU6050 configuration, one operation per invocation.
+  bool ok = false;
+  switch (phase) {
+    case Probe: {
+      uint8_t id;
+      if (readRegisters(MPU6050_RA_WHO_AM_I, &id, 1) && (id & 0x7e) == 0x68) {
+        phase = Clock;
+      } else if (++probes >= 11) {
+        phase = Unavailable;
+      }
+      return;
+    }
+    case Clock:
+      ok = modifyRegister(MPU6050_RA_PWR_MGMT_1, 0x07, MPU6050_CLOCK_PLL_XGYRO);
+      if (ok) phase = GyroRange;
+      break;
+    case GyroRange:
+      ok = modifyRegister(MPU6050_RA_GYRO_CONFIG, 0x18, 0);
+      if (ok) phase = AccelRange;
+      break;
+    case AccelRange:
+      ok = modifyRegister(MPU6050_RA_ACCEL_CONFIG, 0x18, 0);
+      if (ok) phase = Wake;
+      break;
+    case Wake:
+      ok = modifyRegister(MPU6050_RA_PWR_MGMT_1, 0x40, 0);
+      if (ok) phase = Calibrate;
+      break;
+    case Calibrate: {
+      int16_t sample;
+      ok = readGyroZ(sample);
+      if (ok) {
+        sum += sample;
+        if (++sampleCount == 100) {
+          offset = int16_t(sum / sampleCount);
+          lastTime = millis();
+          phase = Ready;
+        }
+      }
+      break;
+    }
+    default:
+      return;
+  }
+  if (!ok) phase = Unavailable;
+}
+
+// Existing legacy heading correction receives the same integral while ready.
+// It never attempts to use a missing/partially read gyro sample.
 bool MPU6050_getdata::MPU6050_dveGetEulerAngles(float *Yaw)
 {
-  unsigned long now = millis();           //Record the current time(ms)
-  dt = (now - lastTime) / 1000.0;         //Caculate the derivative time(s)
-  lastTime = now;                         //Record the last sampling time(ms)
-  gz = accelgyro.getRotationZ();          //Read the raw values of the six axes
-  float gyroz = -(gz - gzo) / 131.0 * dt; //z-axis angular velocity
-  if (fabs(gyroz) < 0.05)                 //Clear instant zero drift signal
-  {
-    gyroz = 0.00;
+  const uint32_t now = millis();
+  int16_t gz;
+  if (phase != Ready || !readGyroZ(gz)) {
+    lastTime = now;
+    return true;
   }
-  agz += gyroz; //z-axis angular velocity integral
-  *Yaw = agz;
+  const float dt = uint32_t(now - lastTime) / 1000.0f;
+  lastTime = now;
+  float gyroz = -(float(gz) - offset) / 131.0f * dt;
+  if (fabs(gyroz) < 0.05f) gyroz = 0.0f;
+  angle += gyroz;
+  *Yaw = angle;
   return false;
 }

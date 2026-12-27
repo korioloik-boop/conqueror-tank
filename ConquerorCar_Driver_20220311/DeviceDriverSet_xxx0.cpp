@@ -8,7 +8,8 @@
  */
 #include "DeviceDriverSet_xxx0.h"
 #include "ApplicationFunctionSet_xxx0.h"
-#include "PinChangeInt.h"
+#include "PeripheralSchedule.h"
+#include <util/atomic.h>
 #include <avr/wdt.h>
 
 static void
@@ -226,60 +227,66 @@ void DeviceDriverSet_Motor::DeviceDriverSet_Motor_control(boolean direction_A, u
 }
 
 /*ULTRASONIC*/
-//#include <NewPing.h>
-// NewPing sonar(TRIGGER_PIN, ECHO_PIN, MAX_DISTANCE); // NewPing setup of pins and maximum distance.
+// D12 is PB4 / PCINT4 on the supported ATmega328P UNO. Timer1 remains
+// exclusively owned by Servo; only echo edges interrupt foreground work.
+static volatile peripheral::EchoCapture echoCapture;
+static peripheral::Periodic pingSchedule;
+static uint16_t echoCm = 150; // stock timeout / out-of-range sentinel
+
+ISR(PCINT0_vect)
+{
+  echoCapture.edge((PINB & _BV(PB4)) != 0, micros());
+}
+
 void DeviceDriverSet_ULTRASONIC::DeviceDriverSet_ULTRASONIC_Init(void)
 {
-  pinMode(ECHO_PIN, INPUT); //Ultrasonic module initialization
+  pinMode(ECHO_PIN, INPUT);
   pinMode(TRIG_PIN, OUTPUT);
+  digitalWrite(TRIG_PIN, LOW);
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    PCMSK0 |= _BV(PCINT4);
+    PCIFR = _BV(PCIF0);
+    PCICR |= _BV(PCIE0);
+  }
 }
-void DeviceDriverSet_ULTRASONIC::DeviceDriverSet_ULTRASONIC_Get(uint16_t *ULTRASONIC_Get /*out*/)
+
+bool DeviceDriverSet_ULTRASONIC::Start(uint16_t intervalMs)
 {
-  unsigned int tempda_x = 0;
+  if (echoCapture.busy() || !pingSchedule.due(millis(), intervalMs)) return false;
   digitalWrite(TRIG_PIN, LOW);
   delayMicroseconds(2);
   digitalWrite(TRIG_PIN, HIGH);
   delayMicroseconds(10);
-  digitalWrite(TRIG_PIN, LOW);
-  tempda_x = ((unsigned int)pulseIn(ECHO_PIN, HIGH, 12000UL) / 58); // bounded even without echo
-  // *ULTRASONIC_Get = tempda_x;
-
-  if (tempda_x > 150 || tempda_x == 0) // 0 = no echo (nothing in range); treat as far/clear so open space is not read as an obstacle-at-0cm
-  {
-    *ULTRASONIC_Get = 150;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    echoCapture.begin(micros());
+    digitalWrite(TRIG_PIN, LOW);
   }
-  else
-  {
-    *ULTRASONIC_Get = tempda_x;
-  }
-  // sonar.ping() / US_ROUNDTRIP_CM; // Send ping, get ping time in microseconds (uS).
+  return true;
 }
+
+void DeviceDriverSet_ULTRASONIC::Tick()
+{
+  uint16_t cm;
+  bool complete;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    complete = echoCapture.take(micros(), cm);
+  }
+  if (complete) echoCm = cm;
+}
+
+bool DeviceDriverSet_ULTRASONIC::Pending() const { return echoCapture.busy(); }
+uint16_t DeviceDriverSet_ULTRASONIC::Distance() const { return echoCm; }
 
 #if _Test_DeviceDriverSet
 void DeviceDriverSet_ULTRASONIC::DeviceDriverSet_ULTRASONIC_Test(void)
 {
-
-  unsigned int tempda = 0;
-  digitalWrite(TRIG_PIN, LOW);
-  delayMicroseconds(2);
-  digitalWrite(TRIG_PIN, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(TRIG_PIN, LOW);
-  tempda = ((unsigned int)pulseIn(ECHO_PIN, HIGH) / 58);
-
-  // if (tempda_x > 50)
-  // {
-  //   tempda_x = 50;
-  // }
-
-  // // return tempda;
-  // return tempda_x;
-
-  Serial.print("ULTRASONIC=");
-  Serial.print(tempda); // Convert ping time to distance and print result (0 = outside set distance range, no ping echo)
-  Serial.println("cm");
+  Tick();
+  if (Start(200)) {
+    Serial.print("ULTRASONIC=");
+    Serial.print(Distance());
+    Serial.println("cm");
+  }
 }
-
 #endif
 
 /*Servo*/
