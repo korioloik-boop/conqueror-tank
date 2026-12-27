@@ -30,8 +30,8 @@ pulse interval; no wider pulse interval is introduced.
 D2 = requested angle, clamped to each axis's envelope. Invalid IDs and
 missing/non-integer angles are ignored. `N106` retains 10-degree increments
 and center command; increments operate from the current requested target
-even after N5. Sliders and existing analog right-stick inputs already send
-N5 targets and need no protocol change. Releasing input settles to and
+even after N5. Touch sliders, mouse/keyboard direction and standard gamepad direction send
+N5 targets without changing the protocol. Releasing input settles to and
 holds the most recent target, not a continuous velocity command. The UI
 position is the requested angle, not actual feedback from the SG90.
 

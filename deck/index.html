@@ -6,163 +6,206 @@
 <title>CONQUEROR DECK</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='2' fill='%2314161a'/%3E%3Crect x='2' y='7' width='12' height='5' rx='1' fill='%234aa3c7'/%3E%3Crect x='5' y='4' width='5' height='3' fill='%234fc37b'/%3E%3C/svg%3E">
 <style>
-:root {
-  --bg: #14161a; --panel: #1d2127; --line: #343b45; --ink: #d7dde6;
-  --dim: #79838f; --go: #4fc37b; --warn: #e0b23c; --hot: #e05545;
-  --accent: #4aa3c7;
+:root { color-scheme:dark; --bg:#09131c; --panel:#142530; --line:#314754; --ink:#e9f2f6; --dim:#9caebb; --go:#80eed5; --hot:#ff8b89; --accent:#8bf5df; }
+* { box-sizing:border-box; margin:0; }
+[hidden] { display:none !important; }
+body { margin:auto; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui,sans-serif; padding:16px 24px; }
+button,select,input { font:inherit; }
+button,select { color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:9px 13px; cursor:pointer; touch-action:manipulation; }
+button:hover,select:hover { border-color:var(--accent); }
+button:focus-visible,select:focus-visible,a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+button[aria-pressed=true] { border-color:#70c8bb;background:#254b4d;color:#b1fae8; }
+header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+.brand { display:flex; gap:11px; align-items:center; margin-right:12px; }
+.brand i { display:grid;place-items:center; background:#17323c;border:1px solid #3a626a; border-radius:10px;width:42px;height:42px;color:var(--accent); font-style:normal;font-size:23px; }
+.brand strong { display:block;font-size:21px;letter-spacing:.045em;line-height:1.2; }
+.brand small { color:var(--dim);font-size:10px;letter-spacing:.16em; }
+#lamp { color:var(--dim);white-space:nowrap; }
+#lamp::before { content:"";display:inline-block;width:8px;height:8px;border-radius:99px;background:var(--hot);margin-right:6px; }
+#lamp.ok::before { background:var(--go); }
+.bad { color:var(--hot)!important; } .ok { color:var(--go)!important; }
+#resolution { color:var(--dim);border:1px solid var(--line); border-radius:8px;padding:8px 11px; }
+.head-actions { display:flex; gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto; }
+.profile {display:flex;gap:3px;padding:3px;border:1px solid var(--line);border-radius:11px;}
+.profile button {border-color:transparent;padding:7px 10px; }
+#stopbtn {background:#532830;border-color:#a6535b;color:#ffe1e3;font-weight:750; }
+#feedwrap { position:relative;overflow:hidden;border:1px solid #425867;border-radius:19px;background:#03070b; height:clamp(340px,calc(100dvh - 180px),1100px); }
+#feed { width:100%;height:100%;display:block;object-fit:contain;touch-action:none; }
+#feed.stale { opacity:.4; }
+.overlay { position:absolute;background:#0b1720e6;border:1px solid #61798682;border-radius:12px;z-index:2; }
+#videoDiag {top:18px;left:18px;width:min(254px,53%);padding:13px 15px; }
+#videoDiag h2 { color:var(--accent);letter-spacing:.11em;font-size:11px;margin:0 0 7px; }
+#diagClose { float:right;padding:0 5px;background:transparent;border:none;color:var(--dim); }
+#videoDiag dl {display:grid;grid-template-columns:1fr auto;gap:2px 6px;align-items:center; }
+#videoDiag dt {color:var(--dim);font-size:12px;}
+#videoDiag dd {text-align:right;font-weight:650;font-size:14px;font-variant-numeric:tabular-nums;}
+#videoDiag dd.fps {font-size:20px;line-height:1.15;}
+#displayFps {color:var(--accent);}
+#diagDetail { margin-top:7px;font-size:10px;color:var(--dim); }
+#diagDetail pre {margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere; }
+#mouseState {top:18px;right:18px;padding:8px 12px;max-width:45%;font-size:12px;color:var(--ink);}
+#mouseState small {display:block;color:var(--dim);}
+#ori {position:absolute;bottom:35px;left:50%;transform:translateX(-50%);z-index:2;display:grid;justify-items:center;gap:7px;width:202px;}
+#ori svg {width:100%;height:auto;}
+.speedGauge {width:100%;padding:5px 8px;background:#0b1720e6;border:1px solid #61798682;border-radius:8px;display:grid;gap:3px;}
+.speedGauge small {font-size:9px;color:#b8cbd3;letter-spacing:.07em;text-transform:uppercase;text-align:center;}
+.speedTrack {height:7px;position:relative;background:linear-gradient(90deg,#61dbaa 0%,#d1d46c 52%,#eba15b 75%,#e96866 100%);border-radius:3px;overflow:hidden;}
+#speedFill {position:absolute;right:0;height:100%;width:100%;background:#354550;}
+.speedTrack::after {position:absolute;inset:0;content:"";background:repeating-linear-gradient(90deg,transparent 0,transparent calc(10% - 2px),#0b1720 0,#0b1720 10%);}
+body[data-profile=gamepad] #speedControls {display:none;}
+#centerbtn {color:var(--accent);border-color:#6ebbae;font-weight:650;background:#102732;padding:8px 18px;}
+.videoBottom {position:absolute;bottom:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:end;pointer-events:none;z-index:3;}
+.videoBottom > * {pointer-events:auto;}
+#videoStatus,#padlamp {display:inline-block;margin:2px;padding:6px 9px;border-radius:7px;background:#0a151de6;font-size:11px;}
+#padlamp {color:var(--dim);}
+#vidreload {padding:6px 10px; font-size:17px;}
+#snapbtn {min-width:105px;background:#0a151de6; }
+footer {display:flex;justify-content:space-between;gap:12px;margin:14px 0;color:var(--dim);font-size:11px;}
+footer strong {display:block;font-size:10px;letter-spacing:.12em;font-weight:500;}
+#extras {border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:#0e1b25;color:var(--dim);}
+#extras summary {cursor:pointer;}
+.controls {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:15px;margin-top:12px;}
+.controls section {min-width:0;}
+h2 {font-size:11px;letter-spacing:.1em;color:var(--dim);text-transform:uppercase;margin-bottom:8px;}
+#pad {display:grid;grid-template-columns:repeat(3,1fr);gap:7px;max-width:286px;margin:auto;}
+#pad button {min-height:44px;display:grid;place-items:center;touch-action:none;user-select:none;}
+#pad button::before {content:"";width:12px;height:12px;border-top:3px solid;border-left:3px solid;transform:rotate(var(--turn,0deg));}
+#pad [data-d="1"] {--turn:45deg;}#pad [data-d="7"] {--turn:90deg;}#pad [data-d="4"] {--turn:135deg;}
+#pad [data-d="8"] {--turn:180deg;}#pad [data-d="2"] {--turn:225deg;}#pad [data-d="6"] {--turn:270deg;}#pad [data-d="3"] {--turn:315deg;}
+#pad [data-d="9"]::before {width:13px;height:13px;background:currentColor;border:0;}
+#pad button.active {background:#256861;color:#e9ffff;}
+#touchDrive {display:none;}
+body[data-profile=touch] #touchDrive,body[data-profile=touch] #touchCamera {display:block;} #touchCamera {display:none;}
+body[data-profile=gamepad] #gamepadControls {display:block;} #gamepadControls {display:none;}
+#gpdbg {display:none;position:fixed;bottom:6px;left:6px;z-index:10;max-width:92vw;font-size:10px;background:#071219eF;border:1px solid var(--line);padding:5px 8px;white-space:pre-wrap;pointer-events:none;}
+label {display:block;font-size:12px;margin:8px 0;}
+input[type=range] {width:100%;accent-color:var(--accent);}
+.sw,.bright,.modes,.gprow {display:flex;gap:6px;flex-wrap:wrap;}
+.sw button {min-height:26px;flex:1;}
+.modes button {font-size:11px;flex:1;}
+.modes .on {color:var(--go);}
+#dist.near {color:var(--hot);}
+#shotslink {color:var(--accent);}
+#toast {position:fixed;top:14px;left:50%;transform:translate(-50%,-12px);padding:10px;border:1px solid var(--line);border-radius:9px;background:#071219eF;opacity:0;pointer-events:none;z-index:20;}
+#toast.show {opacity:1;transform:translate(-50%,0);}
+:fullscreen body { height:100dvh;overflow:hidden; }
+:fullscreen #extras {display:none;}
+:fullscreen footer {margin-top:8px;}
+@media (max-width:840px) {
+  body {padding:9px;}
+  header {gap:7px;margin-bottom:8px;}
+  .brand {margin-right:0}.brand strong {font-size:16px}.brand i{width:32px;height:32px;font-size:18px;}
+  .head-actions {width:100%;margin-left:0;gap:5px;}
+  button,select {padding:8px 10px;}
+  .profile button {padding:6px 8px;font-size:12px;}
+  #feedwrap {height:auto;aspect-ratio:4/3;min-height:245px;max-height:57dvh;border-radius:12px;}
+  #ori {width:110px;bottom:26px;}
+  #centerbtn {padding:5px 11px;font-size:12px;}
+  #videoDiag {top:7px;left:7px;padding:7px 8px;font-size:10px;}
+  #videoDiag dt {font-size:10px;}#videoDiag dd.fps {font-size:15px;}#videoDiag dd {font-size:11px;}
+  #mouseState {display:none;}
+  body[data-profile=touch] #fullscreenBtn {display:none;}
+  #snapbtn {min-width:0;font-size:12px;}
+  .videoBottom {left:4px;right:5px;bottom:5px;}
+  #videoStatus,#padlamp {font-size:9px;padding:4px;}
+  footer {font-size:10px;}
 }
-* { box-sizing: border-box; margin: 0; touch-action: manipulation; }
-body {
-  background: var(--bg); color: var(--ink);
-  font: 14px/1.45 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
-  min-height: 100vh; padding: 12px;
+@media (max-height:530px) and (orientation:landscape) {
+  header .brand small, #resolution, footer {display:none;}
+  header {margin-bottom:5px;}
+  #feedwrap {height:calc(100dvh - 88px);min-height:190px;max-height:none;aspect-ratio:auto;}
+  body[data-profile=touch] main {display:grid;grid-template-columns:minmax(0,1fr) min(39vw,260px);gap:7px;align-items:start;}
+  body[data-profile=touch] #extras {max-height:calc(100dvh - 86px);overflow:auto;}
+  #ori {width:108px;bottom:28px;}
 }
-main { display: grid; gap: 12px; grid-template-columns: 1fr 260px; max-width: 1100px; margin: 0 auto; }
-@media (max-width: 760px) { main { grid-template-columns: 1fr; } }
-section {
-  background: var(--panel); border: 1px solid var(--line);
-  border-radius: 6px; padding: 12px;
-}
-h2 { font-size: 11px; letter-spacing: .12em; color: var(--dim); margin-bottom: 8px; text-transform: uppercase; }
-#videoStatus { position:absolute; bottom:10px; left:10px; padding:6px; background:#10151dce; color:var(--dim); border-radius:4px; z-index:2; }
-#videoDiag { position:absolute; bottom:44px; left:10px; padding:3px 6px; background:#10151dce; color:var(--ink); font-size:11px; white-space:pre-line; text-align:left; }
-#videoStatus.bad { color:var(--hot); }
-#feed.stale { opacity:.45; }
-#feedwrap { padding: 0; overflow: hidden; position: relative; grid-row: span 3; min-height: 260px; }
-#feed { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
-#lamp {
-  position: absolute; top: 10px; left: 10px; padding: 3px 10px;
-  border-radius: 4px; font-size: 11px; letter-spacing: .1em;
-  background: #000a; border: 1px solid var(--line);
-}
-#lamp.ok { color: var(--go); } #lamp.bad { color: var(--hot); }
-#padlamp {
-  position: absolute; top: 40px; left: 10px; padding: 3px 10px;
-  border-radius: 4px; font-size: 11px; letter-spacing: .1em;
-  background: #000a; border: 1px solid var(--line); color: var(--dim);
-}
-#padlamp.ok { color: var(--go); }
-#vidreload {
-  position: absolute; top: 10px; right: 10px; z-index: 2;
-  width: 30px; height: 30px; padding: 0; line-height: 1;
-  background: #000a; color: var(--ink); border: 1px solid var(--line);
-  border-radius: 4px; font-size: 16px; cursor: pointer;
-}
-#vidreload:hover { border-color: var(--accent); color: var(--accent); }
-#gpdbg {
-  display: none; position: fixed; bottom: 6px; left: 6px; z-index: 9;
-  font-size: 10px; line-height: 1.4; color: var(--dim); background: #000c;
-  border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px;
-  white-space: pre; pointer-events: none;
-}
-#pad {
-  display: grid; grid-template-columns: repeat(3, 64px); gap: 6px;
-  justify-content: center; user-select: none;
-}
-#pad button, .modes button, #stopbtn, #snapbtn, .bright button {
-  background: #232830; color: var(--ink); border: 1px solid var(--line);
-  border-radius: 5px; font: inherit; padding: 10px 0; cursor: pointer;
-}
-#pad button { height: 52px; font-size: 18px; }
-#pad button.active { background: var(--accent); color: #10222b; }
-#stopbtn { width: 100%; background: #3a1713; border-color: var(--hot); color: var(--hot); font-weight: 700; letter-spacing: .2em; padding: 12px 0; }
-.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.modes button.on { border-color: var(--go); color: var(--go); }
-.k { color: var(--dim); font-size: 10px; }
-label { color: var(--dim); font-size: 11px; display: block; margin-top: 8px; }
-label b { color: var(--accent); font-weight: 400; }
-input[type=range] { width: 100%; accent-color: var(--accent); }
-#dist { font-size: 26px; color: var(--go); }
-#dist.near { color: var(--hot); }
-.sw { display: flex; gap: 6px; margin-top: 4px; }
-.sw button { flex: 1; height: 26px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
-.bright { display: flex; gap: 6px; margin-top: 6px; }
-.bright button { flex: 1; padding: 6px 0; }
-.gprow { display: flex; gap: 6px; margin-top: 4px; }
-.gprow select {
-  flex: 1; background: #232830; color: var(--ink); border: 1px solid var(--line);
-  border-radius: 5px; font: inherit; padding: 8px;
-}
-.gprow button { background: #232830; color: var(--ink); border: 1px solid var(--line); border-radius: 5px; font: inherit; padding: 8px 12px; cursor: pointer; }
-#gphint { color: var(--dim); font-size: 10px; margin-top: 6px; }
-footer { color: var(--dim); font-size: 11px; margin-top: 10px; text-align: center; }
-#shotslink { color: var(--accent); font-size: 11px; text-decoration: none; letter-spacing: .06em; }
-#shotslink:hover { text-decoration: underline; }
-#toast {
-  position: fixed; top: 14px; left: 50%; transform: translateX(-50%) translateY(-16px);
-  background: #000d; border: 1px solid var(--line); color: var(--ink);
-  padding: 8px 14px; border-radius: 6px; font-size: 12px; letter-spacing: .04em;
-  opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 20;
-}
-#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 </style>
 </head>
-<body>
+<body data-profile="keyboard">
+<header>
+  <div class="brand"><i aria-hidden="true">▥</i><div><strong>CONQUEROR</strong><small>WEB COCKPIT</small></div></div>
+  <span id="lamp" class="bad" role="status">LINK DOWN</span>
+  <span id="resolution">VIDEO —</span>
+  <div class="head-actions">
+    <div class="profile" role="group" aria-label="Input profile">
+      <button type="button" data-profile="keyboard" aria-pressed="true">Keyboard</button>
+      <button type="button" data-profile="gamepad" aria-pressed="false">DualShock 4</button>
+      <button type="button" data-profile="touch" aria-pressed="false">Touch</button>
+    </div>
+    <button id="diagToggle" aria-controls="videoDiag" aria-pressed="false">Diagnostics</button>
+    <button id="fullscreenBtn" aria-pressed="false">⌗ Fullscreen</button>
+    <button id="stopbtn">STOP</button>
+  </div>
+</header>
 <main>
-  <section id="feedwrap">
-    <img id="feed" class="stale" alt="camera feed"><span id="videoStatus" class="bad">VIDEO WAITING</span>
-    <button type="button" id="videoDiag" aria-expanded="false" hidden></button>
-    <span id="lamp" class="bad">LINK DOWN</span>
-    <span id="padlamp">PAD --</span>
-    <button id="vidreload" title="reconnect video (if the feed freezes)">&#8635;</button>
-  </section>
-
-  <section>
-    <h2>Drive <span style="color:var(--dim)">// arrow keys</span></h2>
-    <div id="pad">
-      <button data-d="5">&#8598;</button><button data-d="1">&#8593;</button><button data-d="7">&#8599;</button>
-      <button data-d="3">&#8592;</button><button data-d="9">&#9632;</button><button data-d="4">&#8594;</button>
-      <button data-d="6">&#8601;</button><button data-d="2">&#8595;</button><button data-d="8">&#8600;</button>
-    </div>
-    <p style="margin-top:8px"><button id="stopbtn">STOP</button></p>
-    <label style="margin-top:12px">Gamepad mode</label>
-    <div class="gprow">
-      <select id="gpmode">
-        <option value="simplified">Simplified</option>
-        <option value="manual">Manual</option>
-      </select>
-      <button id="gptoggle" type="button">SIMPLIFIED</button>
-    </div>
-    <div id="gphint"></div>
-  </section>
-
-  <section>
-    <h2>Modes <span style="color:var(--dim)">// number keys</span></h2>
-    <div class="modes">
-      <button data-m="2">OBSTACLE <span class="k">2</span></button><button data-m="3">FOLLOW <span class="k">3</span></button>
-      <button data-m="1">LINE <span class="k">1</span></button><button data-m="0">STANDBY <span class="k">0</span></button>
-    </div>
-    <h2 style="margin-top:12px">Rangefinder</h2>
-    <div id="dist">-- cm</div>
-  </section>
-
-  <section>
-    <h2>Camera <span style="color:var(--dim)">// WASD</span></h2>
-    <label>Pan <b>A / D</b> <input type="range" id="pan" min="0" max="180" value="90"></label>
-    <label>Tilt <b>W / S</b> <input type="range" id="tilt" min="0" max="180" value="90"></label>
-    <label>LED</label>
-    <div class="sw">
-      <button style="background:#e05545" data-rgb="224,85,69"></button>
-      <button style="background:#4fc37b" data-rgb="79,195,123"></button>
-      <button style="background:#4aa3c7" data-rgb="74,163,199"></button>
-      <button style="background:#e0b23c" data-rgb="224,178,60"></button>
-      <button style="background:#222" data-rgb="0,0,0"></button>
-    </div>
-    <div class="bright">
-      <button id="brup">LED +</button><button id="brdn">LED -</button>
-    </div>
-    <p style="margin-top:10px"><button id="snapbtn">SNAPSHOT <span class="k">P</span></button></p>
-    <p style="margin-top:8px"><a id="shotslink" href="#" target="_blank" rel="noopener">OPEN SHOTS &#8599;</a></p>
-  </section>
+<section id="feedwrap">
+  <img id="feed" class="stale" alt="Camera feed">
+  <aside class="overlay" id="videoDiag" hidden>
+    <button id="diagClose" aria-label="Hide diagnostics">−</button><h2>Video diagnostics</h2>
+    <dl><dt>Capture</dt><dd class="fps" id="captureFps">—</dd><dt>Send</dt><dd class="fps" id="sendFps">—</dd>
+      <dt>Receive</dt><dd class="fps" id="rxFps">—</dd><dt>Display*</dt><dd class="fps" id="displayFps">—</dd>
+      <dt>ESP frame age p95</dt><dd id="frameAge">—</dd><dt>Heap / PSRAM</dt><dd id="memory">—</dd>
+      <dt>STA RSSI</dt><dd id="rssi">—</dd><dt>Video link</dt><dd id="diagLink">Waiting</dd></dl>
+    <details id="diagDetail"><summary>Viewer counts and memory detail</summary><pre id="diagMore"></pre></details>
+  </aside>
+  <div class="overlay" id="mouseState">Mouse camera: OFF<small>Fullscreen + click video to enable</small></div>
+  <div id="ori"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 214" role="img" aria-label="Last requested camera heading relative to chassis">
+  <rect x="2" y="2" width="276" height="210" rx="18" fill="#0c1721" fill-opacity=".85" stroke="#8aa5b7" stroke-opacity=".45"/>
+  <text x="18" y="21" fill="#aebfca" font-family="sans-serif" font-size="10" font-weight="600" letter-spacing="1">CAMERA TARGET · NOT FEEDBACK</text>
+  <g id="robot-outline">
+  <path d="M77 50 L93 43 H187 L203 50 V185 H185 L176 180 H104 L95 185 H77Z" fill="#d73550" fill-opacity=".19" stroke="#e9a1a7" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M78 64 H202" stroke="#e9a1a7" stroke-opacity=".7" stroke-width="1.2"/>
+  <rect x="43" y="34" width="29" height="147" rx="8" fill="#09131b" stroke="#d7e3ea" stroke-width="2"/>
+  <rect x="208" y="34" width="29" height="147" rx="8" fill="#09131b" stroke="#d7e3ea" stroke-width="2"/>
+  <path d="M57.5 39V176 M222.5 39V176" stroke="#7c9aa9" stroke-width="1"/>
+  <g stroke="#8aa2af" stroke-width="1.1" opacity=".8"><path d="M46 44h23m142 0h23"/><path d="M46 55h23m142 0h23"/><path d="M46 66h23m142 0h23"/><path d="M46 77h23m142 0h23"/><path d="M46 88h23m142 0h23"/><path d="M46 99h23m142 0h23"/><path d="M46 110h23m142 0h23"/><path d="M46 121h23m142 0h23"/><path d="M46 132h23m142 0h23"/><path d="M46 143h23m142 0h23"/><path d="M46 154h23m142 0h23"/><path d="M46 165h23m142 0h23"/><path d="M46 176h23m142 0h23"/></g>
+  <g stroke="#e9a1a7" stroke-width="1.8" opacity=".6" stroke-linecap="round">
+  <path d="M98 82v20 M111 82v20 M169 82v20 M182 82v20 M96 117v48 M109 117v48 M171 117v48 M184 117v48 M128 140h24 M128 172h24"/>
+  <rect x="131" y="151" width="18" height="11" rx="2" fill="none"/>
+  </g>
+  <path d="M140 47V180" stroke="#cfdce3" stroke-dasharray="3 5" stroke-opacity=".32"/>
+  <circle cx="140" cy="78" r="17" fill="#101e27" stroke="#647d8e" stroke-width="1.5"/>
+</g>
+<g id="camera-heading" transform="rotate(0 140 78)">
+  <path d="M140 78 115 24 Q140 12 165 24Z" fill="#6ee7d2" opacity=".16" stroke="#6ee7d2" stroke-opacity=".65" stroke-width="1.5"/>
+  <path d="M140 78V25" stroke="#8bf5df" stroke-width="2.3" stroke-linecap="round"/>
+  <path d="M134 30 140 22 146 30" fill="none" stroke="#8bf5df" stroke-width="2.2" stroke-linejoin="round"/>
+  <rect x="128" y="68" width="24" height="20" rx="3" fill="#233c47" stroke="#a8f4e3" stroke-width="2"/>
+  <rect x="134" y="64" width="12" height="6" rx="2" fill="#8bf5df"/>
+</g>
+  <text x="18" y="201" fill="#98aab6" font-family="sans-serif" font-size="10">PAN</text><text x="48" y="201" fill="#8bf5df" font-family="sans-serif" font-size="12" font-weight="bold" id="panRead">--</text>
+  <text x="190" y="201" fill="#98aab6" font-family="sans-serif" font-size="10">TILT</text><text x="224" y="201" fill="#8bf5df" font-family="sans-serif" font-size="12" font-weight="bold" id="tiltRead">--</text>
+</svg><div class="speedGauge" id="speedGauge" role="meter" aria-valuemin="0" aria-valuemax="100">
+      <small id="speedLabel">Selected speed cap</small><div class="speedTrack"><div id="speedFill"></div></div></div>
+    <button id="centerbtn">Center · 90°</button></div>
+  <div class="videoBottom"><div><span id="videoStatus" class="bad" role="status">VIDEO WAITING</span><span id="padlamp">PAD —</span></div>
+    <div><button id="vidreload" title="Reconnect video">↻</button> <button id="snapbtn">Snapshot</button></div></div>
+</section>
+<details id="extras">
+  <summary>Controls &amp; settings</summary>
+  <div class="controls">
+    <section id="touchDrive"><h2>Touch drive</h2><div id="pad">
+      <button data-d="5" aria-label="Forward left"></button><button data-d="1" aria-label="Forward"></button><button data-d="7" aria-label="Forward right"></button>
+      <button data-d="3" aria-label="Left"></button><button data-d="9" aria-label="Stop"></button><button data-d="4" aria-label="Right"></button>
+      <button data-d="6" aria-label="Reverse left"></button><button data-d="2" aria-label="Reverse"></button><button data-d="8" aria-label="Reverse right"></button></div></section>
+    <section id="gamepadControls"><h2>DualShock drive scheme</h2><div class="gprow"><select aria-label="Gamepad drive scheme" id="gpmode"><option value="simplified">Simplified</option><option value="manual">Independent tracks</option></select><button id="gptoggle">SIMPLIFIED</button></div><p id="gphint"></p></section>
+    <section id="touchCamera"><h2>Camera target</h2><label>Pan <input type="range" id="pan" min="0" max="180" value="90"></label>
+      <label>Tilt <input type="range" id="tilt" min="70" max="150" value="90"></label>
+      <p>Requested angle, not measured position.</p></section>
+    <section id="speedControls"><h2>Selected drive cap</h2><button id="speedDown" aria-label="Decrease drive cap">−</button> <button id="speedUp" aria-label="Increase drive cap">+</button></section><section><h2>Rangefinder</h2><div id="dist">— cm</div><h2>Lights</h2>
+      <div class="sw"><button title="Red" style="background:#e05545" data-rgb="224,85,69"></button><button title="Green" style="background:#4fc37b" data-rgb="79,195,123"></button><button title="Blue" style="background:#4aa3c7" data-rgb="74,163,199"></button><button title="Yellow" style="background:#e0b23c" data-rgb="224,178,60"></button><button title="Off" style="background:#222" data-rgb="0,0,0"></button></div>
+      <div class="bright"><button id="brup">LED +</button><button id="brdn">LED −</button></div><a id="shotslink" href="#" target="_blank" rel="noopener">Open shots ↗</a></section>
+    <section><h2>Existing robot modes</h2><div class="modes"><button data-m="0">Standby</button><button data-m="1">Line</button><button data-m="2">Obstacle</button><button data-m="3">Follow</button></div></section>
+  </div>
+</details>
 </main>
-<footer>CONQUEROR // arrows drive &middot; WASD pan/tilt &middot; space stop &middot; P snapshot &middot; 1 2 3 0 modes</footer>
+<footer><span><strong>CONTROLS</strong><span id="controlsHint">WASD · move | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release</span></span><span><strong>LOCAL WEB UI</strong>Camera indicator = last requested target</span></footer>
 <div id="gpdbg"></div>
 <script>
 "use strict";
 const q = new URLSearchParams(location.search);
 const K = q.get("k") || "";
 const kq = K ? "?k=" + encodeURIComponent(K) : "";
-let streamUrl, wsUrl, captureUrl, snapUrl, snapsUrl;
+let streamUrl, wsUrl, captureUrl, snapUrl, snapsUrl, diagUrl;
 if (q.get("proxy") !== null) {
   // Same-origin relative paths, served by a multiplexing proxy that fans one
   // camera connection out to every viewer. Auth is handled out-of-band so no
@@ -173,6 +216,7 @@ if (q.get("proxy") !== null) {
   streamUrl = "/stream";
   wsUrl = `${wsProto}://${location.host}/ws`;
   captureUrl = "/capture";
+  diagUrl = "/video-diag";
   snapUrl = "/snap";
   snapsUrl = "/snaps";
 } else {
@@ -183,6 +227,7 @@ if (q.get("proxy") !== null) {
   streamUrl = `http://${camHost}:${port + 1}/stream${kq}`;
   wsUrl = `ws://${camHost}:${port + 2}/ws${kq}`;
   captureUrl = `http://${camHost}:${port}/capture${kq}`;
+  diagUrl = `http://${camHost}:${port}/video-diag${kq}`;
   // Snapshots are saved by the deck server (tools/deck_server.py) that served
   // this page; it grabs the capture from ?cam and saves to a folder on the host.
   snapUrl = `/snap?cam=${encodeURIComponent(camHost)}${K ? "&k=" + K : ""}`;
@@ -196,37 +241,98 @@ const MAX_FRAME = 2 * 1024 * 1024, MAX_HEAD = 4096;
 let videoAbort = null, videoEpoch = 0, lastDecoded = 0, openedAt = 0;
 let videoFresh = false, imageBusy = false, imageUrl = null;
 const textDecoder = new TextDecoder();
-// Per-viewer counters. No extra HTTP polls, copies or logging. Enable with ?diag=1.
-const vd = q.get("diag") === "1" ? {rx:0, decoded:0, presented:0, busy:0, invalid:0, errors:0,
-  pending:false, epoch:0, rxAt:0, ages:[0,0,0,0,0,0]} : null;
+// Viewer counters are cheap, but only collect/render observations and poll
+// device diagnostics while the operator opens the optional panel.
+const vd = {rx:0, decoded:0, presented:0, busy:0, invalid:0, errors:0,
+  pending:false, epoch:0, rxAt:0, ages:[0,0,0,0,0,0]};
+const panel = document.getElementById("videoDiag");
+const $ = id => document.getElementById(id);
+let diagEnabled = false, diagEpoch = 0, diagAbort = null, diagPrevious = null, viewerPrevious = null;
+const metricText = (id, value) => { $(id).textContent = value; };
 function observePresentation(epoch, rxAt) {
-  if (!vd || document.hidden) return;
-  // At most one observation per rendering opportunity; use newest decoded frame.
+  if (!diagEnabled || document.hidden) return;
   vd.epoch = epoch; vd.rxAt = rxAt;
   if (vd.pending) return;
   vd.pending = true;
   requestAnimationFrame(() => {
     vd.pending = false;
-    if (vd.epoch !== videoEpoch || document.hidden) return;
+    if (!diagEnabled || vd.epoch !== videoEpoch || document.hidden) return;
     vd.presented++;
     const ms = performance.now() - vd.rxAt;
     vd.ages[ms<=16?0:ms<=33?1:ms<=67?2:ms<=125?3:ms<=250?4:5]++;
   });
 }
-if (vd) {
-  const panel = document.getElementById("videoDiag");
-  panel.hidden = false;
-  let t = performance.now(), rx = 0, presented = 0, detail = "", rate = "Measuring video…", expanded = false;
-  function show() { panel.textContent = expanded ? rate + "\n" + detail : rate; }
-  panel.onclick = () => { expanded = !expanded; panel.setAttribute("aria-expanded", expanded); show(); };
-  show();
-  setInterval(() => {
-    const now = performance.now(), dt = (now - t)/1000;
-    if (dt <= 0) return;
-    rate = `RX ${((vd.rx-rx)/dt).toFixed(1)} fps · display* ${((vd.presented-presented)/dt).toFixed(1)} fps · busy drops ${vd.busy}`;
-    detail = `Received ${vd.rx}, decoded ${vd.decoded}, presentation opportunities ${vd.presented}\nInvalid ${vd.invalid}, decode errors ${vd.errors}\nRX→render age (≤16/33/67/125/250/>250 ms): ${vd.ages.join("/")}`;
-    show(); t=now; rx=vd.rx; presented=vd.presented;
-  }, 2000);
+function clearDeviceDiag() {
+  for (const id of ["captureFps","sendFps","frameAge","memory","rssi"]) metricText(id,"—");
+}
+function setDiagnostics(open) {
+  diagEnabled = open; ++diagEpoch; panel.hidden = !open;
+  $("diagToggle").setAttribute("aria-pressed", String(open));
+  if (diagAbort) diagAbort.abort();
+  diagPrevious = null; viewerPrevious = null;
+  clearDeviceDiag(); metricText("rxFps","—"); metricText("displayFps","—");
+  if (open) updateDiagnostics(diagEpoch);
+}
+$("diagToggle").onclick = () => setDiagnostics(!diagEnabled);
+$("diagClose").onclick = () => setDiagnostics(false);
+function deviceDelta(old, curr, key) {
+  const ms = curr.sample_us - old.sample_us;
+  const count = curr[key] - old[key];
+  return ms > 0 && count >= 0 && Number.isFinite(count/ms) ? (count*1e6/ms).toFixed(1)+" fps" : "—";
+}
+function ageP95(old, curr) {
+  if (!old || !curr || !Array.isArray(curr.bins) || !Array.isArray(old.bins) || curr.bins.length !== 6) return "—";
+  const delta = curr.bins.map((n,i)=>n-old.bins[i]);
+  if (delta.some(n=>!Number.isFinite(n)||n<0)) return "—";
+  const total = delta.reduce((a,b)=>a+b,0);
+  if (!total) return "—";
+  let n=0;
+  for(let i=0;i<6;i++) { n+=delta[i]; if(n>=total*.95)return ["≤16","≤33","≤67","≤125","≤250",">250"][i]+" ms"; }
+  return "—";
+}
+function memoryLabel(n) { return Number.isFinite(n) ? (n>=1024*1024 ? (n/1048576).toFixed(1)+" MiB" : Math.round(n/1024)+" KiB") : "—"; }
+function showDeviceDiag(j) {
+  if (!j || j.version!==1 || !Number.isFinite(j.sample_us)) throw Error("bad diagnostics");
+  const old=diagPrevious, valid=old && j.sample_us>old.sample_us && j.captured>=old.captured && j.sent>=old.sent;
+  metricText("captureFps",valid?deviceDelta(old,j,"captured"):"—");
+  metricText("sendFps",valid?deviceDelta(old,j,"sent"):"—");
+  metricText("frameAge",valid?ageP95(old.sent_age,j.sent_age):"—");
+  metricText("memory",memoryLabel(j.internal?.free_bytes)+" / "+memoryLabel(j.psram?.free_bytes));
+  metricText("rssi",Number.isFinite(j.sta_rssi_dbm)?j.sta_rssi_dbm+" dBm":"not connected");
+  diagPrevious = j;
+}
+function viewerSample() {
+  const t=performance.now(), old=viewerPrevious; viewerPrevious={t,rx:vd.rx,presented:vd.presented};
+  if(old && t>old.t) {
+    metricText("rxFps",((vd.rx-old.rx)*1000/(t-old.t)).toFixed(1)+" fps");
+    metricText("displayFps",document.hidden?"—":((vd.presented-old.presented)*1000/(t-old.t)).toFixed(1)+" fps");
+  }
+  metricText("diagLink",diagPrevious?.simulated?"Mock stream":wsUp && videoFresh?"Live":"Not ready");
+  const d=diagPrevious;
+  metricText("diagMore", `RX ${vd.rx} · decoded ${vd.decoded} · display opportunities ${vd.presented}
+Busy drops ${vd.busy} · invalid ${vd.invalid} · decode errors ${vd.errors}
+RX→render age bins: ${vd.ages.join("/")}
+`+(d?`Capture errors ${d.capture_fail} · send errors ${d.send_fail}
+Internal min / largest ${memoryLabel(d.internal?.min_free_bytes)} / ${memoryLabel(d.internal?.largest_free_bytes)}
+PSRAM min / largest ${memoryLabel(d.psram?.min_free_bytes)} / ${memoryLabel(d.psram?.largest_free_bytes)}
+STA reconnects ${d.sta_reconnects} · reset reason ${d.reset_reason}`:"Device telemetry unavailable or waiting."));
+}
+async function updateDiagnostics(epoch) {
+  if(!diagEnabled || epoch!==diagEpoch) return;
+  const controller = new AbortController(); diagAbort=controller;
+  const timeout=setTimeout(()=>controller.abort(),2500);
+  try {
+    if(!document.hidden) {
+      const r=await fetch(diagUrl,{cache:"no-store",signal:controller.signal});
+      if(!r.ok) throw Error("device telemetry unavailable");
+      const j=await r.json(); if(epoch===diagEpoch)showDeviceDiag(j);
+    } else {diagPrevious=null;viewerPrevious=null;}
+  } catch(_) {
+    if(epoch===diagEpoch){diagPrevious=null;clearDeviceDiag();}
+  } finally {
+    clearTimeout(timeout);
+    if(diagEnabled && epoch===diagEpoch){viewerSample();setTimeout(()=>updateDiagnostics(epoch),2000);}
+  }
 }
 function videoState(ok, label) {
   videoFresh = ok;
@@ -236,10 +342,10 @@ function videoState(ok, label) {
 }
 function displayFrame(bytes, epoch) {
   if (epoch !== videoEpoch) return;
-  if (vd) vd.rx++;
-  if (imageBusy) { if (vd) vd.busy++; return; }
-  if (bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) { if (vd) vd.invalid++; return; }
-  const rxAt = vd ? performance.now() : 0;
+  if (diagEnabled) vd.rx++;
+  if (imageBusy) { if (diagEnabled) vd.busy++; return; }
+  if (bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) { if (diagEnabled) vd.invalid++; return; }
+  const rxAt = diagEnabled ? performance.now() : 0;
   imageBusy = true;
   const url = URL.createObjectURL(new Blob([bytes], {type:"image/jpeg"}));
   if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -248,10 +354,11 @@ function displayFrame(bytes, epoch) {
     if (epoch !== videoEpoch) return;
     imageBusy = false;
     lastDecoded = performance.now();
-    if (vd) { vd.decoded++; observePresentation(epoch, rxAt); }
+    if (diagEnabled) { vd.decoded++; observePresentation(epoch, rxAt); }
     videoState(true, "VIDEO LIVE");
+    if(feed.naturalWidth) metricText("resolution", feed.naturalWidth+" × "+feed.naturalHeight);
   };
-  feed.onerror = () => { if (epoch === videoEpoch) { imageBusy = false; if (vd) vd.errors++; } };
+  feed.onerror = () => { if (epoch === videoEpoch) { imageBusy = false; if (diagEnabled) vd.errors++; } };
   feed.src = url;
 }
 function headerEnd(buf) {
@@ -317,11 +424,11 @@ function connect() {
   try { ws = new WebSocket(wsUrl); }
   catch (_) { linkState(false,"BAD WS URL"); return; }
   ws.onopen = () => linkState(!proxyMode, proxyMode ? "CONNECTING" : "LINK UP");
-  ws.onclose = () => { linkState(false,"LINK DOWN"); resetIntent(); setTimeout(connect, 1500); };
+  ws.onclose = () => { linkState(false,"LINK DOWN"); resetIntent(); invalidateTarget(); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
     if (e.data === "{link_up}") { linkState(true,"LINK UP"); return; }
-    if (e.data === "{link_down}") { linkState(false,"LINK DOWN"); resetIntent(); return; }
-    if (e.data === "{pilot_busy}") { resetIntent(); toast("Pilot busy or command rejected"); return; }
+    if (e.data === "{link_down}") { linkState(false,"LINK DOWN"); resetIntent(); invalidateTarget(); return; }
+    if (e.data === "{pilot_busy}") { resetIntent(); invalidateTarget(); toast("Pilot busy or command rejected"); return; }
     const m = /\{d_(\d+)\}/.exec(e.data);
     if (m) {
       const cm = Number(m[1]);
@@ -346,8 +453,8 @@ function beginPilot(o) {
 function resetIntent() {
   pilotIntent = false;
   padNeedsNeutral = true;
-  held.clear(); camHeld.clear();
-  GP.dir = 9; tankState = null;
+  held.clear(); clearCameraInput(); releaseMouse();
+  GP.dir = 9; tankState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
 }
@@ -355,11 +462,25 @@ function halt(explicit=false) {
   if (pilotIntent || explicit) send({H:"t",N:100});
   resetIntent();
 }
-function drive(d) {
-  if (d === 9) { halt(); return; }
-  const ok = beginPilot({ H: "t", N: 102, D1: d });
-  document.querySelectorAll("#pad button").forEach(b =>
-    b.classList.toggle("active", ok && Number(b.dataset.d) === d));
+function releaseDrive() {
+  if (pilotIntent) send({H:"t",N:100});
+  pilotIntent=false; tankState=null; activeDirection=9;gpCommand=0;renderSpeed();
+  document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
+  clearModes();
+}
+// Replicate the stock eight-way rocker geometry with N120's explicit PWM
+// targets. A is the right track, B the left. The UNO owns the motor ramp.
+function directionTracks(d,pwm) {
+  pwm=Math.max(0,Math.min(255,Math.round(pwm)));
+  const half=Math.floor(pwm/2);
+  return ({1:[pwm,1,pwm,1],2:[pwm,2,pwm,2],3:[pwm,1,pwm,2],4:[pwm,2,pwm,1],
+           5:[pwm,1,half,1],6:[pwm,2,half,2],7:[half,1,pwm,1],8:[half,2,pwm,2]})[d]||[0,0,0,0];
+}
+function drive(d,pwm=capPWM(),analog=false) {
+  if(d===9 || !pwm){releaseDrive();return;}
+  const ok=tankDrive(...directionTracks(d,pwm),analog);
+  if(ok)activeDirection=d;
+  document.querySelectorAll("#pad button").forEach(b=>b.classList.toggle("active",ok && Number(b.dataset.d)===d));
 }
 function clearModes() {
   document.querySelectorAll(".modes button").forEach(x => x.classList.remove("on"));
@@ -383,9 +504,9 @@ setInterval(() => {
 // active direction; pointercancel covers a touch aborted mid-drive.
 for (const b of document.querySelectorAll("#pad button")) {
   const d = Number(b.dataset.d);
-  b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); if(d===9) halt(true); else drive(d); });
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); if(d===9) halt(true); else if(profile==="touch") drive(d); });
   if (d !== 9) {
-    const release = () => { if (b.classList.contains("active")) drive(9); };
+    const release = () => { if (profile==="touch" && b.classList.contains("active")) drive(9); };
     b.addEventListener("pointerup", release);
     b.addEventListener("pointerleave", release);
     b.addEventListener("pointercancel", release);
@@ -402,6 +523,7 @@ addEventListener("blur", () => halt());
 // Modes. STANDBY (m=0) sends stop and leaves nothing highlighted.
 function modeClick(m) {
   if (m === 0) { halt(true); return; }
+  halt();
   if (!beginPilot({ H: "t", N: 101, D1: m })) return;
   clearModes();
   if (m !== 0) {
@@ -413,67 +535,177 @@ for (const b of document.querySelectorAll(".modes button")) {
   b.onclick = () => { b.blur(); modeClick(Number(b.dataset.m)); };
 }
 
-// ---- Camera pan/tilt: WASD keys + sliders, kept in sync ----
-// N5 servo command: D1 1 = pan, 2 = tilt; D2 = angle 0-180. Keys and sliders
-// both call setServo, so the slider always shows the true current angle.
-const panEl = document.getElementById("pan"), tiltEl = document.getElementById("tilt");
-let panVal = 180 - Number(panEl.value), tiltVal = 180 - Number(tiltEl.value);
-// panVal/tiltVal are the true servo angles (correct, sent to hardware as-is).
-// The slider is shown MIRRORED (180 - angle) so the knob travels the same way
-// the camera actually does; dragging maps back through the same mirror.
-function setServo(axis, val) {
-  val = Math.max(0, Math.min(180, Math.round(val)));
-  if (axis === "pan") { panVal = val; panEl.value = 180 - val; send({ H: "t", N: 5, D1: 1, D2: val }); }
-  else { tiltVal = val; tiltEl.value = 180 - val; send({ H: "t", N: 5, D1: 2, D2: val }); }
+// ---- Camera targets (firmware #4 owns interpolation and acceleration) ----
+// Calibrated stock envelope; narrower mechanical limits can be configured in
+// CameraMotion.h. Mirrored slider coordinates match physical direction.
+const panEl=$("pan"), tiltEl=$("tilt");
+let panVal=90, tiltVal=90, panKnown=false, tiltKnown=false;
+const limits={pan:[0,180],tilt:[30,110]}, CAM_RATE=45, CAM_TICK_MS=150;
+const clamp=(axis,val)=>Math.min(limits[axis][1],Math.max(limits[axis][0],Math.round(val)));
+function drawTarget() {
+  panEl.value=180-panVal; tiltEl.value=180-tiltVal;
+  $("camera-heading").setAttribute("transform",`rotate(${90-panVal} 140 78)`);
+  $("camera-heading").style.opacity=panKnown?"1":"0.4";
+  // Device angles are mirrored in the top-view display; tilt up is positive.
+  $("centerbtn").textContent=panKnown&&tiltKnown?"Center · 90°":"Set center · 90°";
+  metricText("panRead",panKnown?(90-panVal)+"°":"—");
+  metricText("tiltRead",tiltKnown?(90-tiltVal)+"°":"—");
 }
-panEl.oninput = (e) => setServo("pan", 180 - Number(e.target.value));
-tiltEl.oninput = (e) => setServo("tilt", 180 - Number(e.target.value));
+function invalidateTarget() { panKnown=tiltKnown=false;panVal=tiltVal=90;drawTarget(); }
+function setServo(axis,val) {
+  if(!Number.isFinite(val) || !canPilot()) {drawTarget();return false;}
+  val=clamp(axis,val);
+  if(axis==="pan"?panKnown && val===panVal:tiltKnown && val===tiltVal){drawTarget();return true;}
+  if(!send({H:"t",N:5,D1:axis==="pan"?1:2,D2:val})){drawTarget();return false;}
+  if(axis==="pan"){panVal=val;panKnown=true;}else{tiltVal=val;tiltKnown=true;}
+  drawTarget();return true;
+}
+function centerCamera() {
+  if(!canPilot()) return;
+  releaseDrive(); held.clear(); GP.dir=9; clearCameraInput();
+  // No old stick/keyboard/mouse intent may overwrite Center on the next tick.
+  padNeedsNeutral=true;
+  if(send({H:"t",N:5,D1:3,D2:90})){panVal=tiltVal=90;panKnown=tiltKnown=true;drawTarget();}
+}
+$("centerbtn").onclick=centerCamera;
+const touchPending={pan:null,tilt:null};
+function touchTarget(axis,e) {
+  if(profile==="touch" && canPilot()) touchPending[axis]=180-Number(e.target.value);
+  else drawTarget();
+}
+panEl.oninput=e=>touchTarget("pan",e);
+tiltEl.oninput=e=>touchTarget("tilt",e);
 
-// WASD nudges the servos while held (W/S tilt, A/D pan) and drives the sliders.
-// Signs match the tank's physical servo wiring (verified on hardware): W tilts
-// up, S down, A pans left, D pans right.
-const camKeys = { w: [-1, "tilt"], s: [1, "tilt"], a: [1, "pan"], d: [-1, "pan"] };
-const camHeld = new Set();
-let camTimer = null;
-const CAM_STEP = 3;
-function camTick() {
-  for (const k of camHeld) {
-    const [dir, axis] = camKeys[k];
-    setServo(axis, (axis === "pan" ? panVal : tiltVal) + dir * CAM_STEP);
+let profile="keyboard", mouseEnabled=false, pointerRequested=false;
+const camHeld=new Set(), held=new Set();
+let mousePan=0, mouseTilt=0, mousePanUntil=0, mouseTiltUntil=0;
+let gpPan=0,gpTilt=0,gpInputAt=0;
+const camCarry={pan:0,tilt:0}, camLast={pan:0,tilt:0};
+function clearCameraInput() {
+  camHeld.clear();touchPending.pan=touchPending.tilt=null;mousePan=mouseTilt=mousePanUntil=mouseTiltUntil=0;
+  gpPan=gpTilt=gpInputAt=0;
+  camCarry.pan=camCarry.tilt=camLast.pan=camLast.tilt=0;
+}
+const isFullscreen=()=>!!document.fullscreenElement;
+const locked=()=>mouseEnabled && profile==="keyboard" && isFullscreen() && document.pointerLockElement===feed;
+function renderMouse() {
+  const box=$("mouseState");
+  box.textContent=locked()?"Mouse camera: ON • Esc releases":"Mouse camera: OFF";
+  const small=document.createElement("small");
+  small.textContent=locked()?"Move mouse / arrows to choose direction":"Fullscreen + click video to enable";
+  box.appendChild(small);
+  $("fullscreenBtn").setAttribute("aria-pressed",String(isFullscreen()));
+}
+function releaseMouse() {
+  mouseEnabled=false;pointerRequested=false;
+  if(document.pointerLockElement===feed && document.exitPointerLock) document.exitPointerLock();
+  renderMouse();
+}
+async function toggleFullscreen() {
+  if(isFullscreen()) {halt();await document.exitFullscreen?.();return;}
+  if(!document.documentElement?.requestFullscreen){toast("Fullscreen unavailable in this browser");return;}
+  try {await document.documentElement.requestFullscreen();} catch(_){toast("Fullscreen unavailable");}
+}
+$("fullscreenBtn").onclick=()=>toggleFullscreen().catch(()=>toast("Fullscreen unavailable"));
+feed.onclick=async()=>{
+  if(profile!=="keyboard" || !isFullscreen() || !canPilot() || locked() || pointerRequested) return;
+  if(!feed.requestPointerLock){toast("Mouse capture unavailable; use touch or gamepad");return;}
+  pointerRequested=true;
+  try {await feed.requestPointerLock();}
+  catch(_){pointerRequested=false;toast("Mouse capture denied");}
+};
+document.addEventListener("pointerlockchange",()=>{
+  if(document.pointerLockElement===feed && pointerRequested && profile==="keyboard" && isFullscreen() && canPilot()) {
+    mouseEnabled=true;pointerRequested=false;clearCameraInput();renderMouse();
+  } else {
+    const was=mouseEnabled;mouseEnabled=false;pointerRequested=false;
+    if(was)halt();else releaseMouse();
   }
-  if (!camHeld.size) { clearInterval(camTimer); camTimer = null; }
-}
-
-// ---- Keyboard: arrows drive (8-way), WASD pan/tilt, space stops ----
-const held = new Set();
-const drivemap = { ArrowUp: "N", ArrowLeft: "W", ArrowDown: "S", ArrowRight: "E" };
-function heldDir() {
-  const n = held.has("N"), s = held.has("S"), w = held.has("W"), e = held.has("E");
-  if (n && w) return 5; if (n && e) return 7;
-  if (s && w) return 6; if (s && e) return 8;
-  if (n) return 1; if (s) return 2; if (w) return 3; if (e) return 4;
-  return 9;
-}
-const typing = (e) => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-addEventListener("keydown", (e) => {
-  if (typing(e)) return;
-  if (e.key === " ") { e.preventDefault(); halt(true); return; }
-  // P = snapshot; 1/2/3/0 = modes, matching the firmware N101/N100 and the IR
-  // remote (1 line, 2 obstacle, 3 follow, 0 standby).
-  if (e.key === "p" || e.key === "P") { e.preventDefault(); if (!e.repeat) snap(); return; }
-  if (/^[0-3]$/.test(e.key)) { e.preventDefault(); if (!e.repeat) modeClick(Number(e.key)); return; }
-  const dk = drivemap[e.key];
-  if (dk) { e.preventDefault(); if (!e.repeat) { held.add(dk); drive(heldDir()); } return; }
-  const ck = e.key.toLowerCase();
-  if (camKeys[ck]) { e.preventDefault(); camHeld.add(ck); if (!camTimer) camTimer = setInterval(camTick, 100); }
 });
-addEventListener("keyup", (e) => {
-  const dk = drivemap[e.key];
-  if (dk && held.has(dk)) { e.preventDefault(); held.delete(dk); drive(heldDir()); return; }
-  const ck = e.key.toLowerCase();
-  if (camKeys[ck]) { e.preventDefault(); camHeld.delete(ck); }
+document.addEventListener("pointerlockerror",()=>{pointerRequested=false;releaseMouse();toast("Mouse capture unavailable");});
+document.addEventListener("fullscreenchange",()=>{if(!isFullscreen())halt();else renderMouse();});
+feed.addEventListener("mousemove",e=>{
+  if(!locked() || !canPilot())return;
+  const now=performance.now();
+  // Magnitude does not scale servo rate. Each axis is a short signed intent;
+  // no motion continues after mouse inactivity (no queued long-range targets).
+  if(Math.abs(e.movementX)>=2){mousePan=-Math.sign(e.movementX);mousePanUntil=now+180;}
+  if(Math.abs(e.movementY)>=2){mouseTilt=Math.sign(e.movementY);mouseTiltUntil=now+180;}
 });
+function selectProfile(next, initial=false) {
+  if(!["keyboard","gamepad","touch"].includes(next))return;
+  if(!initial && profile===next)return;
+  halt();profile=next;renderSpeed();
+  document.body.dataset.profile=profile;
+  document.querySelectorAll("button[data-profile]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.profile===profile)));
+  $("extras").open=profile!=="keyboard";
+  metricText("controlsHint",profile==="keyboard"?"WASD · move | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release":
+    profile==="gamepad"?"Choose drive scheme · Triangle / Circle / Options STOP · Cross snapshot · Square center":"Hold direction to move · release to stop · sliders for camera");
+  renderMouse();
+}
+for(const b of document.querySelectorAll("button[data-profile]")) b.onclick=()=>selectProfile(b.dataset.profile);
+function stepCamera(axis,dir) {
+  if(!dir){camCarry[axis]=camLast[axis]=0;return;}
+  if(camLast[axis]!==dir){camCarry[axis]=0;camLast[axis]=dir;}
+  // Exact nominal target increment averaged over ticks; no delayed catch-up.
+  if(axis==="pan"?!panKnown:!tiltKnown)return; // establish a target with Center or the touch slider first
+  const amount=camCarry[axis]+dir*CAM_RATE*CAM_TICK_MS/1000;
+  const step=Math.trunc(amount);camCarry[axis]=amount-step;
+  const value=axis==="pan"?panVal:tiltVal;
+  if(!setServo(axis,value+step)) camCarry[axis]=0;
+}
+function cameraTick() {
+  if(!canPilot()){clearCameraInput();return;}
+  if(profile==="touch"){
+    for(const axis of ["pan","tilt"]){
+      const value=touchPending[axis];touchPending[axis]=null;
+      if(value!==null)setServo(axis,value);
+    }
+    return;
+  }
+  let pan=0,tilt=0;
+  const now=performance.now();
+  if(profile==="keyboard" && locked()){
+    pan=Number(camHeld.has("ArrowLeft"))-Number(camHeld.has("ArrowRight"));
+    tilt=Number(camHeld.has("ArrowDown"))-Number(camHeld.has("ArrowUp"));
+    if(!pan && now<mousePanUntil)pan=mousePan;
+    if(!tilt && now<mouseTiltUntil)tilt=mouseTilt;
+  } else if(profile==="gamepad" && !padNeedsNeutral && now-gpInputAt<300) {pan=gpPan;tilt=gpTilt;}
+  stepCamera("pan",pan);stepCamera("tilt",tilt);
+}
+setInterval(cameraTick,CAM_TICK_MS);
 
+// Keyboard movement uses WASD only. Arrow-key camera input is allowed only
+// with deliberate fullscreen pointer capture. Opposite directions cancel.
+const drivemap={KeyW:"N",KeyA:"W",KeyS:"S",KeyD:"E"};
+const arrows=new Set(["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"]);
+const codeOf=e=>e.code || (/^[wasd]$/i.test(e.key||"")?"Key"+e.key.toUpperCase():e.key);
+function heldDir(){
+  const n=held.has("N")&&!held.has("S"),s=held.has("S")&&!held.has("N");
+  const w=held.has("W")&&!held.has("E"),e=held.has("E")&&!held.has("W");
+  if(n&&w)return 5;if(n&&e)return 7;if(s&&w)return 6;if(s&&e)return 8;
+  return n?1:s?2:w?3:e?4:9;
+}
+const typing=e=>e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable);
+addEventListener("keydown",e=>{
+  if(e.key==="Escape"){halt();return;}
+  if(e.key===" "){e.preventDefault();if(!e.repeat)halt(true);return;}
+  if(typing(e))return;
+  if(profile!=="keyboard")return;
+  if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["+","=","-","_"].includes(e.key)) {
+    e.preventDefault();if(!e.repeat)changeCap(e.key==="-"||e.key==="_"?-1:1);return;
+  }
+  if(!canPilot())return;
+  if(/^p$/i.test(e.key)){e.preventDefault();if(!e.repeat)snap();return;}
+  const k=codeOf(e),dir=drivemap[k];
+  if(dir){e.preventDefault();if(!e.repeat){held.add(dir);drive(heldDir());}return;}
+  if(arrows.has(k) && locked()){e.preventDefault();if(!e.repeat)camHeld.add(k);}
+});
+addEventListener("keyup",e=>{
+  const k=codeOf(e),dir=drivemap[k];
+  if(dir && held.has(dir)){e.preventDefault();held.delete(dir);drive(heldDir());}
+  if(arrows.has(k))camHeld.delete(k);
+});
 // ---- LED swatches (N8), brightness (N105), snapshot ----
 for (const b of document.querySelectorAll(".sw button")) {
   b.onclick = () => {
@@ -513,41 +745,44 @@ document.getElementById("snapbtn").onclick = snap;
 const shotsLink = document.getElementById("shotslink");
 if (shotsLink) { shotsLink.href = snapsUrl; if (!proxyMode) shotsLink.hidden = true; }
 
-// ---- Gamepad (PS2 DualShock via USB adapter, read in-browser) ----
-// Left stick drives (quantized to the tank's 8-way rocker, sent on change).
-// Right stick pans/tilts (analog speed, throttled). Face buttons: Cross/Start
-// stop, Square obstacle, Triangle standby, Circle snapshot. Cheap PS2 adapters
-// often report a NON-standard axis/button layout - open with ?gpdebug=1 to see
-// live numbers and tell me if anything is mapped wrong; it is a quick remap.
-const GP = { idx: null, dir: 9, tick: 0, prev: [] };
-const GP_DZ = 0.35;      // stick deadzone
-const GP_SPEED = 6;      // degrees per 100ms tick at full right-stick deflection
-const gpLamp = document.getElementById("padlamp");
-const gpDbg = document.getElementById("gpdbg");
-if (q.get("gpdebug") !== null && gpDbg) gpDbg.style.display = "block";
-
-const GP_BTN = {          // button index -> action (standard mapping default)
-  0: () => snap(),                         // Cross  -> snapshot
-  1: () => { drive(9); clearModes(); },   // Circle -> STOP
-  9: () => { drive(9); clearModes(); },   // Start  -> STOP
-  2: () => modeClick(2),                   // Square -> OBSTACLE
-  3: () => setGpMode(gpMode === "manual" ? "simplified" : "manual"), // Triangle -> toggle drive mode
-};
-
-// ---- Gamepad control modes: "cockpit" (default) vs "manual" dual-stick ----
-// Simplified = the original scheme (left stick 8-way drive, right stick pan/tilt).
-// Manual = tank/differential drive: left stick Y drives the LEFT track, right
-// stick Y the RIGHT track (up = forward, down = reverse), sent as one atomic
-// N120 command (custom firmware); the camera moves off the D-pad and the four
-// shoulder buttons so you can aim while both sticks are busy driving.
-// Triangle toggles between the two.
-let gpMode = localStorage.getItem("gpmode") === "manual" ? "manual" : "simplified";
-const gpSel = document.getElementById("gpmode");
-const gpToggle = document.getElementById("gptoggle");
-const gpHint = document.getElementById("gphint");
-
+// ---- Standard Gamepad API (DualShock 4 on supported browsers) ----
+// Four axes and standard buttons only; nonstandard layouts remain inspectable
+// in ?gpdebug=1 but never issue commands without a verified mapping.
+const GP={idx:null,id:null,dir:9,prev:[]};
+const GP_DZ=0.35;
+const gpLamp=$("padlamp"),gpDbg=$("gpdbg");
+const debugPad=q.get("gpdebug")!==null;
+if(debugPad)gpDbg.style.display="block";
+let gpMode="simplified";
+try {if(localStorage.getItem("gpmode")==="manual")gpMode="manual";} catch(_){}
+const gpSel=$("gpmode"),gpToggle=$("gptoggle"),gpHint=$("gphint");
 const GP_TRK_MAX = 255;  // PWM command, not a measured wheel speed
 let tankState = null;                        // last N120 (both-track) bucket sent
+let activeDirection=9,lastGpDriveAt=-Infinity,gpCommand=0,selectedCap=50,lastWheelAt=-Infinity;
+function capPWM(){return Math.round(selectedCap*255/100);}
+function renderSpeed(){
+  const gamepad=profile==="gamepad",value=gamepad?Math.round(gpCommand*100/255):selectedCap;
+  metricText("speedLabel",gamepad?"Commanded stick output":"Selected speed cap");
+  const gauge=$("speedGauge");
+  gauge.setAttribute("aria-label",gamepad?"Commanded drive PWM, not measured speed":"Selected drive PWM cap, not measured speed");
+  gauge.setAttribute("aria-valuenow",String(value));
+  $("speedFill").style.width=(100-value)+"%";
+}
+function changeCap(delta){
+  if(profile==="gamepad")return;
+  const previous=selectedCap;
+  selectedCap=Math.max(0,Math.min(100,selectedCap+delta*10));renderSpeed();
+  if(previous===selectedCap)return;
+  if(!selectedCap){releaseDrive();held.clear();return;} // a cap of zero never latches a pending direction
+  if(pilotIntent&&activeDirection!==9&&canPilot())drive(activeDirection);
+}
+$("speedDown").onclick=()=>changeCap(-1);$("speedUp").onclick=()=>changeCap(1);
+document.addEventListener("wheel",e=>{
+  if(!locked()||!canPilot()||!e.deltaY||e.ctrlKey||e.metaKey)return;
+  e.preventDefault();
+  const t=performance.now();if(t-lastWheelAt<140)return;
+  lastWheelAt=t;changeCap(e.deltaY<0?1:-1);
+},{passive:false});
 
 // Map a stick Y (up = negative) to a track's [speed, dir]: deadzone -> stop,
 // then scale continuously from zero; actual minimum sustainable PWM is not calibrated.
@@ -566,119 +801,110 @@ function stickToTrack(y) {
 // (dir, speed-bucket) changes, so we do not flood the UNO. The stick->track and
 // direction mapping lives here, so left/right or fwd/back can be recalibrated
 // without another reflash.
-function tankDrive(aSp, aDir, bSp, bDir) {
-  const bkt = (d, s) => d === 0 ? "0" : d + ":" + Math.round(s / 15);
-  const key = bkt(aDir, aSp) + "|" + bkt(bDir, bSp);
-  if (key === tankState) return;
-  if (!aDir && !bDir) { if (pilotIntent) halt(); tankState = key; return; }
-  if (beginPilot({ H: "t", N: 120, D1: aSp, D2: aDir, D3: bSp, D4: bDir })) tankState = key;
+function tankDrive(aSp,aDir,bSp,bDir,analog=false) {
+  if(!aSp)aDir=0;if(!bSp)bDir=0;
+  if(!aDir&&!bDir){if(pilotIntent || gpCommand)releaseDrive();return false;}
+  const bkt=(d,v)=>d===0?"0":d+":"+Math.max(1,Math.round(v/15));
+  const key=analog?bkt(aDir,aSp)+"|"+bkt(bDir,bSp):[aSp,aDir,bSp,bDir].join("|");
+  if(key===tankState && pilotIntent)return true;
+  const now=performance.now();
+  // Bound rapid analog updates; releasing either profile to neutral bypasses
+  // this throttle and stops immediately. The lease timer is independent.
+  if(analog && now-lastGpDriveAt<150)return false;
+  if(beginPilot({H:"t",N:120,D1:aSp,D2:aDir,D3:bSp,D4:bDir})){
+    tankState=key;
+    if(analog){lastGpDriveAt=now;gpCommand=Math.max(aSp,bSp);renderSpeed();}
+    return true;
+  }
+  return false;
 }
 
-// Manual-mode camera: D-pad + shoulders nudge pan/tilt while held. Signs match
-// the WASD keys (A pans left = pan+, D pans right = pan-; W tilts up = tilt-,
-// S down = tilt+). Flip any that feel wrong via ?gpdebug=1, same as WASD.
-const GP_CAM = {
-  12: [-1, "tilt"],  // D-pad up    -> tilt up
-  13: [ 1, "tilt"],  // D-pad down  -> tilt down
-  14: [ 1, "pan"],   // D-pad left  -> pan left
-  15: [-1, "pan"],   // D-pad right -> pan right
-  4:  [ 1, "pan"],   // L1 -> pan left  (matches D-pad left)
-  5:  [-1, "pan"],   // R1 -> pan right (matches D-pad right)
-  6:  [ 1, "tilt"],  // L2 -> tilt down
-  7:  [-1, "tilt"],  // R2 -> tilt up
-};
-
-// Full stop for both drive schemes; used on disconnect and on a mode switch so
-// nothing latches across the change.
-function gpStop() { halt(); }
+// Independent tracks use both vertical axes; camera moves to D-pad/shoulders.
 function setGpMode(m) {
-  gpMode = m === "manual" ? "manual" : "simplified";
-  try { localStorage.setItem("gpmode", gpMode); } catch (_) {}
-  if (gpSel) gpSel.value = gpMode;
-  if (gpToggle) gpToggle.textContent = gpMode === "manual" ? "MANUAL" : "SIMPLIFIED";
-  if (gpHint) gpHint.textContent = gpMode === "manual"
-    ? "L / R sticks = tracks · D-pad + L1/R1/L2/R2 = camera"
-    : "L-stick = drive · R-stick = pan/tilt";
-  gpStop();
+  halt();gpMode=m==="manual"?"manual":"simplified";
+  try{localStorage.setItem("gpmode",gpMode);}catch(_){}
+  gpSel.value=gpMode;gpToggle.textContent=gpMode==="manual"?"TRACKS":"SIMPLIFIED";
+  gpHint.textContent=gpMode==="manual"?"L/R sticks = tracks · D-pad + shoulders = camera":"L-stick = drive · R-stick = camera";
 }
-if (gpSel) gpSel.onchange = () => setGpMode(gpSel.value);
-if (gpToggle) gpToggle.onclick = () => setGpMode(gpMode === "manual" ? "simplified" : "manual");
-setGpMode(gpMode);
-
-function stickDir(x, y) {
-  if (Math.hypot(x, y) < GP_DZ) return 9;
-  const up = y < -GP_DZ, dn = y > GP_DZ, lf = x < -GP_DZ, rt = x > GP_DZ;
-  if (up && lf) return 5; if (up && rt) return 7;
-  if (dn && lf) return 6; if (dn && rt) return 8;
-  if (up) return 1; if (dn) return 2; if (lf) return 3; if (rt) return 4;
-  return 9;
+gpSel.onchange=()=>setGpMode(gpSel.value);
+gpToggle.onclick=()=>setGpMode(gpMode==="manual"?"simplified":"manual");
+function stickDir(x,y) {
+  if(!Number.isFinite(x)||!Number.isFinite(y)||Math.hypot(x,y)<=GP_DZ)return 9;
+  return [1,7,4,8,2,6,3,5][(Math.round(Math.atan2(x,-y)/(Math.PI/4))+8)%8];
 }
-
-addEventListener("gamepadconnected", (e) => {
-  GP.idx = e.gamepad.index; padNeedsNeutral = true;
-  if (gpLamp) { gpLamp.textContent = "PAD UP"; gpLamp.className = "ok"; }
-  requestAnimationFrame(gpPoll);
-});
-addEventListener("gamepaddisconnected", (e) => {
-  if (e.gamepad.index === GP.idx) {
-    GP.idx = null; gpStop();
-    if (gpLamp) { gpLamp.textContent = "PAD --"; gpLamp.className = ""; }
-  }
-});
-
+function stickMagnitude(x,y){
+  const n=Math.hypot(x,y);
+  return !Number.isFinite(n)||n<=GP_DZ?0:Math.round((Math.min(1,n)-GP_DZ)/(1-GP_DZ)*255);
+}
+function supportedPad(g) {
+  return !!g && g.connected!==false && g.mapping==="standard" &&
+    g.axes.length>=4 && Array.from(g.axes).every(Number.isFinite) && g.buttons.length>=16;
+}
+function pressed(g,i){return !!g.buttons[i]?.pressed;}
+function neutralPad(g){return Array.from(g.axes).every(a=>Math.abs(a)<=GP_DZ)&&Array.from(g.buttons).every(b=>!b.pressed);}
+function gpLost(){
+  if(profile==="gamepad")halt();
+  GP.idx=null;GP.id=null;GP.prev=[];padNeedsNeutral=true;
+  gpLamp.textContent="PAD —";gpLamp.className="";
+}
+addEventListener("gamepadconnected",()=>{ /* Polling a single RAF chain handles events and already-connected devices. */ });
+addEventListener("gamepaddisconnected",e=>{if(e.gamepad.index===GP.idx)gpLost();});
 function gpPoll() {
-  const gp = GP.idx === null ? null : navigator.getGamepads()[GP.idx];
-  if (gp) {
-    if (!canPilot()) padNeedsNeutral = true;
-    if (padNeedsNeutral) {
-      if (canPilot() && gp.axes.every(a => Math.abs(a) < GP_DZ)) padNeedsNeutral = false;
-      requestAnimationFrame(gpPoll);
-      return;
-    }
-    const now = performance.now();
-    if (gpMode === "manual") {
-      // Dual-stick tank drive in one atomic N120: left stick -> LEFT track
-      // (motor B), right stick -> RIGHT track (motor A).
-      const [bSp, bDir] = stickToTrack(gp.axes[1] || 0);   // left stick  -> B (left)
-      const [aSp, aDir] = stickToTrack(gp.axes[3] || 0);   // right stick -> A (right)
-      tankDrive(aSp, aDir, bSp, bDir);
-      // Camera off D-pad + shoulders, nudged while held (throttled like WASD).
-      if (now - GP.tick > 100) {
-        GP.tick = now;
-        for (const i in GP_CAM) {
-          const btn = gp.buttons[i];
-          if (btn && btn.pressed) {
-            const [d, axis] = GP_CAM[i];
-            setServo(axis, (axis === "pan" ? panVal : tiltVal) + d * CAM_STEP);
-          }
-        }
-      }
-    } else {
-      // Simplified: left stick -> drive, only when the 8-way direction changes.
-      const dir = stickDir(gp.axes[0] || 0, gp.axes[1] || 0);
-      if (dir !== GP.dir) { drive(dir); GP.dir = dir; }
-      // Right stick -> analog pan/tilt, throttled. Signs match the tank wiring
-      // (stick right pans right, stick up tilts up), same as the WASD keys.
-      if (now - GP.tick > 100) {
-        GP.tick = now;
-        const rx = gp.axes[2] || 0, ry = gp.axes[3] || 0;
-        if (Math.abs(rx) > GP_DZ) setServo("pan", panVal - rx * GP_SPEED);
-        if (Math.abs(ry) > GP_DZ) setServo("tilt", tiltVal + ry * GP_SPEED);
-      }
-    }
-    // Buttons: fire on the press edge only (both modes; STOP always available).
-    gp.buttons.forEach((b, i) => {
-      if (b.pressed && !GP.prev[i] && GP_BTN[i]) GP_BTN[i]();
-      GP.prev[i] = b.pressed;
-    });
-    if (gpDbg && gpDbg.style.display !== "none") {
-      const ax = gp.axes.map((a, i) => i + ":" + a.toFixed(2)).join(" ");
-      const bt = gp.buttons.map((b, i) => b.pressed ? i : "").filter(x => x !== "").join(",");
-      gpDbg.textContent = "axes " + ax + "\nbtns " + (bt || "-") + "\nmode " + gpMode + "\n" + gp.id;
-    }
-    requestAnimationFrame(gpPoll);
+  let pads=[];
+  try{pads=Array.from(navigator.getGamepads?.()||[]).filter(Boolean);}catch(_){}
+  if(debugPad){
+    const sample=pads.find(g=>g.index===GP.idx)||pads[0];
+    gpDbg.textContent=sample?sample.id+" · "+sample.mapping+"\naxes "+Array.from(sample.axes,(a,i)=>i+":"+a.toFixed(2)).join(" ")+"\nbuttons "+Array.from(sample.buttons,(b,i)=>b.pressed?i:"").filter(x=>x!=="").join(",")+"\n"+profile+" / "+gpMode:"No controller visible to browser";
   }
+  let gp=pads.find(g=>g.index===GP.idx&&g.id===GP.id);
+  if(GP.idx!==null && !supportedPad(gp)){gpLost();gp=null;}
+  if(!gp) {
+    gp=pads.find(supportedPad);
+    if(gp){GP.idx=gp.index;GP.id=gp.id;padNeedsNeutral=true;GP.prev=[];}
+  }
+  if(!gp) {
+    if(pads.length){gpLamp.textContent="PAD: unmapped";gpLamp.className="bad";}
+    requestAnimationFrame(gpPoll);return;
+  }
+  gpLamp.textContent=profile==="gamepad"?(padNeedsNeutral?"PAD: release controls":"PAD UP"):"PAD READY";
+  gpLamp.className="ok";
+  if(profile!=="gamepad" || !canPilot()){
+    if(profile==="gamepad" && pilotIntent)halt();
+    padNeedsNeutral=true;requestAnimationFrame(gpPoll);return;
+  }
+  if(padNeedsNeutral){
+    if(neutralPad(gp)){padNeedsNeutral=false;GP.prev=[];}
+    requestAnimationFrame(gpPoll);return;
+  }
+  const edge=i=>pressed(gp,i)&&!GP.prev[i];
+  const stop=edge(3)||edge(1)||edge(9),center=edge(2),shot=edge(0);
+  GP.prev=Array.from(gp.buttons,b=>b.pressed);
+  if(stop){halt(true);requestAnimationFrame(gpPoll);return;}
+  if(center){centerCamera();requestAnimationFrame(gpPoll);return;}
+  if(shot)snap();
+  if(gpMode==="manual"){
+    const [bSp,bDir]=stickToTrack(gp.axes[1]);
+    const [aSp,aDir]=stickToTrack(gp.axes[3]);
+    tankDrive(aSp,aDir,bSp,bDir,true);
+    gpPan=Number(pressed(gp,14)||pressed(gp,4))-Number(pressed(gp,15)||pressed(gp,5));
+    gpTilt=Number(pressed(gp,13)||pressed(gp,6))-Number(pressed(gp,12)||pressed(gp,7));
+  } else {
+    const dir=stickDir(gp.axes[0],gp.axes[1]);
+    const pwm=stickMagnitude(gp.axes[0],gp.axes[1]);
+    if(dir===9 || !pwm){if(pilotIntent)releaseDrive();}
+    else drive(dir,pwm,true);
+    GP.dir=dir;
+    gpPan=Math.abs(gp.axes[2])>GP_DZ?-Math.sign(gp.axes[2]):0;
+    gpTilt=Math.abs(gp.axes[3])>GP_DZ?Math.sign(gp.axes[3]):0;
+  }
+  gpInputAt=performance.now();
+  requestAnimationFrame(gpPoll);
 }
+setGpMode(gpMode);
+selectProfile(typeof matchMedia==="function"&&matchMedia("(pointer:coarse)").matches?"touch":"keyboard",true);
+drawTarget();
+if(q.get("diag")==="1")setDiagnostics(true);
+requestAnimationFrame(gpPoll);
 loadStream();
 </script>
 </body>
