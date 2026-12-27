@@ -145,7 +145,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
     <dl><dt>Capture</dt><dd class="fps" id="captureFps">—</dd><dt>Send</dt><dd class="fps" id="sendFps">—</dd>
       <dt>Receive</dt><dd class="fps" id="rxFps">—</dd><dt>Display*</dt><dd class="fps" id="displayFps">—</dd>
       <dt>ESP frame age p95</dt><dd id="frameAge">—</dd><dt>Heap / PSRAM</dt><dd id="memory">—</dd>
-      <dt>STA RSSI</dt><dd id="rssi">—</dd><dt>Video link</dt><dd id="diagLink">Waiting</dd></dl>
+      <dt>STA RSSI</dt><dd id="rssi">—</dd><dt>Control link</dt><dd id="diagLink">Waiting</dd></dl>
     <details id="diagDetail"><summary>Viewer counts and memory detail</summary><pre id="diagMore"></pre></details>
   </aside>
   <div class="overlay" id="mouseState">Mouse camera: OFF<small>Fullscreen + click video to enable</small></div>
@@ -307,15 +307,22 @@ function viewerSample() {
     metricText("rxFps",((vd.rx-old.rx)*1000/(t-old.t)).toFixed(1)+" fps");
     metricText("displayFps",document.hidden?"—":((vd.presented-old.presented)*1000/(t-old.t)).toFixed(1)+" fps");
   }
-  metricText("diagLink",diagPrevious?.simulated?"Mock stream":wsUp && videoFresh?"Live":"Not ready");
-  const d=diagPrevious;
+  const d=diagPrevious,n=d?.network;
+  const age=x=>Number.isFinite(x)&&x>=0?x+" ms":"—";
+  metricText("diagLink",d?.simulated?"Mock stream":!wsUp?"Control down":
+    n?.rx_age_ms>=0?(n.rx_age_ms<2500?"Control live":"Control stale"):"WS up · RX unknown");
   metricText("diagMore", `RX ${vd.rx} · decoded ${vd.decoded} · display opportunities ${vd.presented}
 Busy drops ${vd.busy} · invalid ${vd.invalid} · decode errors ${vd.errors}
 RX→render age bins: ${vd.ages.join("/")}
 `+(d?`Capture errors ${d.capture_fail} · send errors ${d.send_fail}
 Internal min / largest ${memoryLabel(d.internal?.min_free_bytes)} / ${memoryLabel(d.internal?.largest_free_bytes)}
 PSRAM min / largest ${memoryLabel(d.psram?.min_free_bytes)} / ${memoryLabel(d.psram?.largest_free_bytes)}
-STA reconnects ${d.sta_reconnects} · reset reason ${d.reset_reason}`:"Device telemetry unavailable or waiting."));
+STA reconnects ${d.sta_reconnects} · reset reason ${d.reset_reason}`:"Device telemetry unavailable or waiting.")+
+    (n?`\nControl RX age ${age(n.rx_age_ms)} · accepted age ${age(n.accept_age_ms)} · rejected age ${age(n.reject_age_ms)}
+Command acceptance ${n.accepted} · rejected ${n.rejected} · text RX ${n.rx}
+Outbound queue ${n.depth} · high water ${n.high_water} · sent ${n.sent}
+Dropped full ${n.dropped_full} · closed ${n.dropped_closed} · would-block ${n.would_block}
+Send errors ${n.failed} · status overflow ${n.status_full} · post failures ${n.post_fail}\nNetwork worker stack min ${n.worker_stack_min_bytes||"—"} B`:""));
 }
 async function updateDiagnostics(epoch) {
   if(!diagEnabled || epoch!==diagEpoch) return;
@@ -417,6 +424,7 @@ const vidReload = document.getElementById("vidreload");
 if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
 let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true;
+let driveTicket=0,cameraTicket=0;
 let wantsSession=true,retryTimer=null,busy=false;
 const lamp=$("lamp"),sessionBtn=$("sessionBtn");
 function linkState(ok,text){
@@ -477,13 +485,15 @@ function connect(){
     if(e.data==="{link_up}"){
       if(wsUp)return;
       admitted=true;linkState(true,"SESSION CONNECTED");
+      driveTicket=cameraTicket=0;
       resetIntent();loadStream();return;
     }
     if(e.data==="{link_down}"){
       lostLink("LINK DOWN");sock.close();return;
     }
     if(!wsUp)return;
-    if(e.data==="{pilot_busy}"){resetIntent();invalidateTarget();toast("Command rejected");return;}
+    if(e.data==="{pilot_busy}"){halt();invalidateTarget();toast("Command rejected");return;}
+    if(dispatchStatus(e.data))return;
     const m=/\{d_(\d+)\}/.exec(e.data);
     if(m){const cm=Number(m[1]);const el=$("dist");el.textContent=cm+" cm";el.className=cm<25?"near":"";}
   };
@@ -497,6 +507,53 @@ sessionBtn.onclick=()=>{
 function send(o) {
   if (!wsUp || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 1024) return false;
   try { ws.send(JSON.stringify(o)); return true; } catch (_) { return false; }
+}
+// Admission is not actuator feedback. Only exceptional outcomes for the
+// current command domain invalidate its intent; a busy sensor query must not
+// stop unrelated manual movement.
+function dispatchStatus(data) {
+  if(typeof data!=="string"||!data.startsWith('{"dispatch":'))return false;
+  let m;try{m=JSON.parse(data);}catch(_){return false;}
+  const n=Number(m.N),id=Number(m.ticket)>>>0;
+  const motion=[1,2,3,4,100,101,102,110,120,121].includes(n)||n===0&&pilotIntent;
+  const camera=n===5||n===106;
+  const latest=motion?driveTicket:cameraTicket;
+  const current=!id||!latest||((id-latest)>>>0)<0x80000000;
+  if(m.dispatch==="accepted"){
+    if(motion&&current)driveTicket=id;
+    if(camera&&current)cameraTicket=id;
+    return true;
+  }
+  if(m.dispatch==="written"||m.dispatch==="superseded")return true;
+  if(!current)return true;
+  if(camera){
+    invalidateTarget();clearCameraInput();toast("Camera command not delivered: "+m.dispatch);
+  }else if(motion&&m.dispatch!=="cancelled"){
+    // A rejection or expired motion can leave an older target in effect.
+    // Request STOP (or close the link if it cannot be submitted).
+    if(n===100||n===110){closeUnconfirmedStop();resetIntent();}
+    else halt(true);
+    toast("Motion command not delivered: "+m.dispatch);
+  }else if(!motion&&n!==21&&n!==22&&n!==23){
+    toast("Command not delivered: "+m.dispatch);
+  }
+  return true;
+}
+function closeUnconfirmedStop(){
+  if(wsUp&&ws){
+    wantsSession=false;busy=false;
+    const sock=ws;
+    linkState(false,"STOP • LINK CLOSED");
+    sock.close();
+  }
+}
+function sendStop(){
+  if(send({H:"t",N:100}))return true;
+  // Do not silently drop STOP behind ordinary buffered network traffic.
+  // Closing revokes the admitted session; the UNO's lease is the fallback
+  // if the connection itself cannot promptly close.
+  closeUnconfirmedStop();
+  return false;
 }
 function canPilot() { return wsUp && videoFresh && !document.hidden && document.hasFocus(); }
 function beginPilot(o) {
@@ -513,11 +570,11 @@ function resetIntent() {
   clearModes();
 }
 function halt(explicit=false) {
-  if (pilotIntent || explicit) send({H:"t",N:100});
+  if (pilotIntent || explicit) sendStop();
   resetIntent();
 }
 function releaseDrive() {
-  if (pilotIntent) send({H:"t",N:100});
+  if (pilotIntent) sendStop();
   pilotIntent=false; tankState=null; activeDirection=9;gpCommand=0;renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();

@@ -42,5 +42,23 @@ bool camera_init() {
     s->set_saturation(s, -2);
   }
   s->set_framesize(s, c.frame_size);
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  // The newer S3 module's physical image is horizontally reversed with
+  // the previous defaults (#46). Reverse the sensor's freshly initialized
+  // mirror state rather than assume that all sensor drivers reset to 0.
+  // This changes the JPEG at its source, including snapshots, with no
+  // per-frame work. Leave the established WROVER and vertical orientation
+  // alone. The driver resets the sensor on each fresh esp_camera_init().
+  const int hmirror = s->status.hmirror ? 0 : 1;
+  if (!s->set_hmirror || s->set_hmirror(s, hmirror) != 0) {
+    // Orientation failure alone must not make an otherwise working camera
+    // unavailable. Report it, and retain the runtime /control override.
+    Serial.printf("camera hmirror failed (pid=0x%x, requested=%d)\n",
+                  (unsigned)s->id.PID, hmirror);
+  } else {
+    Serial.printf("camera orientation pid=0x%x hmirror=%d vflip=%d\n",
+                  (unsigned)s->id.PID, hmirror, (int)s->status.vflip);
+  }
+#endif
   return true;
 }

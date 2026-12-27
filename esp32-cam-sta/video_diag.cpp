@@ -1,6 +1,7 @@
 #include "video_diag.h"
 #include "video_diag_config.h"
 #include "video_metrics.h"
+#include "network_transport.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -84,6 +85,18 @@ static esp_err_t heap(httpd_req_t *r, const char *name, uint32_t caps) {
   return chunk(r, ",\"%s\":{\"free_bytes\":%u,\"min_free_bytes\":%u,\"largest_free_bytes\":%u}",
                name, unsigned(h.total_free_bytes), unsigned(h.minimum_free_bytes), unsigned(h.largest_free_block));
 }
+static esp_err_t networkFields(httpd_req_t* r){
+  const auto n=network_transport::snapshot();
+  if(chunk(r,",\"network\":{\"rx_age_ms\":%" PRId64 ",\"accept_age_ms\":%" PRId64
+             ",\"reject_age_ms\":%" PRId64 ",\"rx\":%" PRIu32 ",\"accepted\":%" PRIu32
+             ",\"rejected\":%" PRIu32,
+           n.rx_age_ms,n.accept_age_ms,n.reject_age_ms,n.rx,n.accepted,n.rejected)!=ESP_OK)return ESP_FAIL;
+  return chunk(r,",\"depth\":%u,\"high_water\":%u,\"enqueued\":%" PRIu32 ",\"sent\":%" PRIu32
+                 ",\"dropped_full\":%" PRIu32 ",\"dropped_closed\":%" PRIu32 ",\"would_block\":%" PRIu32
+                 ",\"failed\":%" PRIu32 ",\"status_full\":%" PRIu32 ",\"post_fail\":%" PRIu32
+                 ",\"worker_stack_min_bytes\":%" PRIu32 "}",
+               n.depth,n.high_water,n.enqueued,n.sent,n.dropped_full,n.dropped_closed,n.would_block,n.failed,n.status_full,n.post_fail,n.worker_stack_min_bytes);
+}
 esp_err_t response(httpd_req_t *r) {
   Metrics s; uint32_t assoc, stack; int64_t now;
 #if VIDEO_DIAG_PROFILE
@@ -115,9 +128,10 @@ esp_err_t response(httpd_req_t *r) {
       heap(r,"internal",MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != ESP_OK ||
       heap(r,"psram",MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != ESP_OK ||
       chunk(r,",\"http_stack_min_bytes\":%u,\"stream_stack_min_bytes\":%u,\"sta_associations\":%u,"
-            "\"sta_reconnects\":%u,\"sta_rssi_dbm\":%s,\"reset_reason\":%d}",
+            "\"sta_reconnects\":%u,\"sta_rssi_dbm\":%s,\"reset_reason\":%d",
             unsigned(uxTaskGetStackHighWaterMark(nullptr)), unsigned(stack), unsigned(assoc),
-            unsigned(assoc ? assoc-1 : 0), rssi, int(esp_reset_reason())) != ESP_OK) return ESP_FAIL;
+            unsigned(assoc ? assoc-1 : 0), rssi, int(esp_reset_reason())) != ESP_OK ||
+      networkFields(r)!=ESP_OK || chunk(r,"}")!=ESP_OK) return ESP_FAIL;
   return httpd_resp_send_chunk(r, nullptr, 0);
 }
 void periodic() {

@@ -205,3 +205,45 @@ WS.last.onopen();WS.last.close();
 assert.equal(run("wantsSession"),false,"an unconfirmed handshake cannot repeatedly attempt takeover");
 assert.equal(run("wsUp"),false);
 console.log("Unconfirmed handshake remains disconnected until explicit retry");
+
+// Ordinary dispatcher outcomes are distinct from link ownership. A
+// read-only poll hitting the bounded UART queue must not cancel movement.
+element("sessionBtn").onclick();WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
+run('videoState(true,"LIVE");drive(1)');
+assert.equal(last().N,120);
+const outcome=(status,N,ticket=0,replaced=0)=>WS.last.onmessage({data:JSON.stringify({dispatch:status,N,ticket,replaced})});
+outcome("accepted",120,41);
+expectNoSend(()=>outcome("busy",21));
+assert.equal(run("pilotIntent"),true);
+run('setServo("pan",100)');
+outcome("accepted",5,42);
+outcome("expired",5,42);
+assert.equal(run("panKnown"),false);
+assert.equal(run("pilotIntent"),true);
+outcome("busy",120);
+assert.equal(last().N,100);
+assert.equal(run("pilotIntent"),false);
+run('drive(1)');
+outcome("accepted",120,43);
+outcome("cancelled",120,41); // older target was cancelled, not current intent
+assert.equal(run("pilotIntent"),true);
+run('halt(true)');
+assert.equal(last().N,100);
+outcome("busy",100); // failed explicit STOP: close rather than repeating
+assert.equal(run("wsUp"),false);
+assert.equal(run("wantsSession"),false);
+element("sessionBtn").onclick();WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
+run('videoState(true,"LIVE");drive(1)');
+WS.last.bufferedAmount=1100;
+expectNoSend(()=>run("halt(true)")); // no silent STOP drop; the admitted link closes
+assert.equal(run("wsUp"),false);
+assert.equal(run("wantsSession"),false);
+console.log("Dispatcher statuses distinguish query backpressure, stale camera targets and motion; unconfirmed STOP closes session");
+
+// A fresh video image must not make an old control RX sample look live.
+run('wsUp=true; videoFresh=true; diagPrevious={network:{rx_age_ms:3000,accept_age_ms:321,reject_age_ms:-1,accepted:3,rejected:1,depth:2,high_water:4,sent:9,dropped_full:2,rx:11}};viewerSample()');
+assert.equal(element("diagLink").textContent,"Control stale");
+assert.match(element("diagMore").textContent,/Command acceptance 3 · rejected 1/);
+run('diagPrevious.network.rx_age_ms=100;viewerSample()');
+assert.equal(element("diagLink").textContent,"Control live");
+console.log("Independent control liveness and acceptance metrics rendered");
