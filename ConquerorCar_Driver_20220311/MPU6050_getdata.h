@@ -1,30 +1,25 @@
-/*
- * @Author: ELEGOO
- * @Date: 2019-10-22 11:59:09
- * @LastEditTime: 2020-06-12 17:22:13
- * @LastEditors: Changhua
- * @Description: MPU6050 Data solution
- * @FilePath: 
- */
 #ifndef _MPU6050_getdata_H_
 #define _MPU6050_getdata_H_
+
 #include <Arduino.h>
+#include "PeripheralSchedule.h"
+
 class MPU6050_getdata
 {
 public:
-  bool MPU6050_dveInit(void);
-  bool MPU6050_calibration(void);
+  void Begin();
+  void Tick(bool stationary);
+  void RequestCalibration();
   bool MPU6050_dveGetEulerAngles(float *Yaw);
 
-public:
-  //int16_t ax, ay, az, gx, gy, gz;
-  int16_t gz;
-  //float pith, roll, yaw;
-  unsigned long now, lastTime = 0;
-  float dt;      //Derivative time
-  float agz = 0; //Angle variable
-  long gzo = 0;  //Gyro offset
+private:
+  enum Phase : uint8_t { Probe, Clock, GyroRange, AccelRange, Wake, Calibrate, Ready, Unavailable };
+  Phase phase = Probe;
+  peripheral::Periodic schedule;
+  uint8_t probes = 0, sampleCount = 0;
+  int32_t sum = 0;
+  int16_t offset = 0;
+  uint32_t lastTime = 0;
+  float angle = 0;
 };
-
-extern MPU6050_getdata MPU6050Getdata;
 #endif
