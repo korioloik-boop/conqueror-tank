@@ -144,7 +144,9 @@ class SystemViewWorkflow(unittest.TestCase):
             path.touch()
         with patch.dict(fw.os.environ, {"IDF_PATH": str(sdk), "IDF_PYTHON_ENV_PATH": str(venv)}, clear=True):
             with patch.object(fw, "run", side_effect=[sv.IDF_REV, "", sv.COMPONENT_MANAGER]):
-                self.assertEqual(sv.idf_command(), [python, driver])
+                # Windows TEMP can spell the same file with an 8.3 alias.
+                self.assertEqual([p.resolve() for p in sv.idf_command()],
+                                 [python.resolve(), driver.resolve()])
             with patch.object(fw, "run", return_value="wrong-revision"):
                 with self.assertRaisesRegex(fw.Problem, "Expected ESP-IDF"):
                     sv.idf_command()
