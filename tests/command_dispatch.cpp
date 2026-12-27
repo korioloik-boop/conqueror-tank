@@ -163,4 +163,23 @@ static void heading_hint_is_a_target_not_a_mode() {
   assert(w.sent.back().kind==Kind::Stop && w.priority.back() && !s.metrics().pending);
   balanced(s);
 }
-int main() { normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); }
+static void body_intent_is_latest_target() {
+  State s(stop());Writer w;boot(s,w);
+  const auto body=frame(Kind::DriveLatest,122,"{\"N\":122,\"D1\":500,\"D2\":0,\"G\":1}");
+  const auto turn=frame(Kind::DriveLatest,122,"{\"N\":122,\"D1\":500,\"D2\":50}");
+  submit(s,moveA(),1);
+  assert(s.submit(body,4,2).replaced==1); // old paired target is superseded
+  assert(s.submit(turn,4,3).replaced==1); // changed demand/assist still latest
+  submit(s,keep(),4);
+  pump(s,w,5);assert(!strcmp(w.sent.back().bytes,turn.bytes));
+  assert(s.metrics().pending==0);
+  // The wire adapter normalizes a quantized neutral N122 to canonical STOP
+  // with opcode 122 for its status. It cancels earlier pending movement.
+  submit(s,body,6);
+  submit(s,frame(Kind::Stop,122,"{\"N\":100}"),7);
+  pump(s,w,8);
+  assert(w.sent.back().opcode==122&&w.sent.back().kind==Kind::Stop&&w.priority.back());
+  assert(!s.metrics().intent&&!s.metrics().pending);
+  balanced(s);
+}
+int main() { normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); body_intent_is_latest_target(); }

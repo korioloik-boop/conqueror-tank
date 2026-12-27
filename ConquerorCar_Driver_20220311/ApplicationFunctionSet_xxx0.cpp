@@ -17,6 +17,7 @@
 #include "RemoteLease.h"
 #include "LightingState.h"
 #include "ManualDriveRamp.h"
+#include "ManualMotionIntent.h"
 #include "HeadingAssist.h"
 #include "PeripheralSchedule.h"
 
@@ -78,6 +79,7 @@ enum ConquerorCarFunctionalModel
   CMD_MotorControl_Speed,                 /*Motor Speed Control*/
   CMD_ServoControl,                       /*Servo Motor Control*/
   CMD_TankDrive,                          /*Independent left/right track drive (custom, N120)*/
+  CMD_ArcadeDrive,                        /*Manual body demand (custom, N122)*/
 
 };
 
@@ -101,7 +103,7 @@ static ConquerorCarFunctionalModel rampMode;
 static bool manualMode()
 {
   const auto mode = Application_ConquerorCarxxx0.Functional_Mode;
-  return mode == Rocker_mode || mode == CMD_TankDrive ||
+  return mode == Rocker_mode || mode == CMD_TankDrive || mode == CMD_ArcadeDrive ||
          mode == CMD_MotorControl || mode == CMD_MotorControl_Speed ||
          mode == CMD_CarControl_TimeLimit || mode == CMD_CarControl_NoTimeLimit;
 }
@@ -119,10 +121,13 @@ static void setMotor(bool da, uint8_t sa, bool db, uint8_t sb, bool enabled,
     // Drop any previous non-manual output before starting a ramp at zero.
     AppMotor.DeviceDriverSet_Motor_control(direction_just, 0, direction_just, 0, control_disable);
   }
-  rampMode = Application_ConquerorCarxxx0.Functional_Mode;
+  const auto nextMode = Application_ConquerorCarxxx0.Functional_Mode;
+  if (rampMode != nextMode) headingAssist.clear();
+  rampMode = nextMode;
   const int16_t a = da ? int16_t(sa) : -int16_t(sa);
   const int16_t b = db ? int16_t(sb) : -int16_t(sb);
-  headingAssist.request(a, b, headingRequested && rampMode == CMD_TankDrive);
+  headingAssist.request(a, b, headingRequested &&
+                        (rampMode == CMD_TankDrive || rampMode == CMD_ArcadeDrive));
   manualDrive.target(a, b, millis());
 }
 
@@ -402,7 +407,7 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SensorDataUpdate(void)
   AppMPU6050getdata.Tick(mode == Standby_mode || mode == CMD_Programming_mode);
   // One bounded Wire read at most every 20 ms, only for the current
   // explicit heading-assist request. No calibration or sensor wait in STOP.
-  if (mode == CMD_TankDrive && headingAssist.sampling() &&
+  if ((mode == CMD_TankDrive || mode == CMD_ArcadeDrive) && headingAssist.sampling() &&
       headingSchedule.due(millis(), HeadingAssist::samplePeriodMs)) {
     int32_t rate = 0;
     const bool valid = AppMPU6050getdata.ReadHeadingRate(rate);
@@ -1707,6 +1712,31 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
             /*direction_A*/ (tank_a_dir == 2) ? direction_back : direction_just, /*speed_A*/ tank_a_speed,
             /*direction_B*/ (tank_b_dir == 2) ? direction_back : direction_just, /*speed_B*/ tank_b_speed,
             /*controlED*/ control_enable, gyroRequested);
+#if _is_print
+        Serial.print('{' + CommandSerialNumber + "_ok}");
+#endif
+      }
+      break;
+      case 122: // Explicit manual forward/turn intent; no velocity units.
+      {
+        const bool typed = doc["D1"].is<int>() && doc["D2"].is<int>();
+        const int f = doc["D1"].as<int>(), t = doc["D2"].as<int>();
+        if (!typed || !manual_motion::valid(f, t) || manual_motion::neutral(f, t)) {
+          // Direct UART neutral follows the same immediate STOP path as N120.
+          remoteLease.clear();
+          Application_ConquerorCarxxx0.Motion_Control = stop_it;
+          Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
+          setMotor(direction_just, 0, direction_just, 0, control_disable);
+          break;
+        }
+        const auto tracks = manual_motion::mix(f, t);
+        remoteLease.arm(millis());
+        Application_ConquerorCarxxx0.Functional_Mode = CMD_ArcadeDrive;
+        const bool gyroRequested = manual_motion::straight(f, t) &&
+                                   HeadingAssist::optInFlag(doc["G"]);
+        setMotor(tracks.a >= 0, uint8_t(manual_motion::magnitude(tracks.a)),
+                 tracks.b >= 0, uint8_t(manual_motion::magnitude(tracks.b)),
+                 control_enable, gyroRequested);
 #if _is_print
         Serial.print('{' + CommandSerialNumber + "_ok}");
 #endif

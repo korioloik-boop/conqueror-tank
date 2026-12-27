@@ -1,6 +1,6 @@
 # Manual drive: bounded PWM, not speed feedback
 
-The UNO accepts the existing manual commands (N1–4, N102 and N120). For these
+The UNO accepts N1–4, N102, N120 and the normalized [N122 manual intent](manual-motion-intent.md). For these
 modes the requested PWM and actual applied PWM are separate. One 20 ms period
 permits up to 8 units of PWM increase or 12 units of decrease per track; a late
 loop skips periods rather than making a large catch-up jump. At a reversal, an
@@ -9,11 +9,11 @@ opposite output can be applied. Full-scale ramp-up therefore takes at least
 640 ms, and a full-scale ramp to zero in a reversal takes at least 440 ms.
 These are **software duty-cycle limits**, not wheel acceleration measurements.
 
-N100, a zero-both-tracks request, invalid N120, and the existing remote lease
+N100, a zero-both-tracks request, neutral N122, invalid N120/N122 direct UART input, and the existing remote lease
 expiry bypass the ramp. They clear pending output and disable the driver; the
 existing hardware watchdog remains in place. A single-track zero target while
 the other track is active is an ordinary deceleration request. The legacy
-N1 single-motor interface is unchanged; prefer N120 for explicit paired targets.
+N1 single-motor interface is unchanged; N120 remains available for explicit paired targets; N122 is the cockpit body-demand interface.
 
 The current deck's stick dead-zone remains at 0.35 to avoid a new untested
 neutral threshold. Outside the dead-zone, the previous abrupt 150/255 minimum
@@ -24,8 +24,8 @@ battery state vary by chassis. The legacy yaw adjustment used to briefly
 clear motor PWM before sampling its IMU, and its minimum limit could also
 produce a nonzero PWM when a manual speed was zero. By default, in manual straight movement,
 the controller uses equal open-loop PWM requests, just like N120; it does
-not pulse the motor around sensor reads. An explicitly opted-in N120
-heading request can use [bounded gyro assistance](manual-heading-assist.md)
+not pulse the motor around sensor reads. An explicitly opted-in N120/N122
+straight heading request can use [bounded gyro assistance](manual-heading-assist.md)
 without changing the original ramp or stop behavior. The existing sensor modes retain their
 own movement logic and were not tuned or extended in this change.
 

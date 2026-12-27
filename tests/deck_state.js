@@ -6,6 +6,7 @@ const assert = require('assert');
 const code = fs.readFileSync('deck/index.html','utf8').split('<script>')[1].split('</script>')[0];
 const elements = new Map(), events = new Map(), intervals = [], sent = [], raf = [];
 let now=1000,pads=[];
+const storage=new Map([["gpmode","manual"]]);
 function element(id){
   if (!elements.has(id)) elements.set(id,{
     style:{},dataset:{},value:'90',textContent:'',className:'',attrs:{},
@@ -32,18 +33,19 @@ const document={
 const c = vm.createContext({
   console,document,WebSocket:WS,crypto:{getRandomValues:a=>a.fill(7)},location:{search:'?proxy=1&diag=1',protocol:'http:',host:'localhost'},
   URLSearchParams,URL,TextDecoder,AbortController,Uint8Array,Blob,performance:{now:()=>now},
-  navigator:{getGamepads:()=>pads},localStorage:{getItem:()=>null,setItem(){}},
+  navigator:{getGamepads:()=>pads},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
   fetch:()=>new Promise(()=>{}),requestAnimationFrame:fn=>raf.push(fn),
   setTimeout:()=>0,clearTimeout(){},setInterval:(fn,ms)=>{intervals.push({fn,ms});return 1},
   clearInterval(){},addEventListener:(name,fn)=>events.set(name,fn)
 });
 vm.runInContext(code,c);
+assert(!storage.has("gpmode"),"old independent gamepad preference is removed");
 WS.last.onopen(); WS.last.onmessage({data:'{link_up}'});
 assert.equal(sent.length,0,'opening as spectator does not send STOP');
 vm.runInContext('drive(1)',c);
 assert.equal(sent.length,0,'no drive with stale video');
 vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1)',c);
-assert.deepEqual(JSON.parse(sent.at(-1)),{H:'t',N:120,D1:128,D2:1,D3:128,D4:1});
+assert.deepEqual(JSON.parse(sent.at(-1)),{H:'t',N:122,D1:502,D2:0});
 intervals.find(x=>x.ms===350).fn();
 assert.equal(JSON.parse(sent.at(-1)).N,121);
 events.get('blur')();
@@ -79,21 +81,30 @@ raf.pop()();
 assert.equal(run('vd.presented'),1,'hidden and obsolete epochs do not count as presentation');
 console.log('Viewer counters: receive, busy, invalid, decode error, coalescing, hidden and stale epoch checked');
 
-// Exercise the deployed manual-stick mapper without assuming a real motor
-// starts spinning at a particular PWM.
-function track(y) {
-  return JSON.parse(vm.runInContext('JSON.stringify(stickToTrack(' + y + '))', c));
+// Exercise the deployed body-demand mapper, not a second track mixer.
+const demand=(x,y)=>JSON.parse(run(`JSON.stringify(driveDemand(radialStick(${x},${y})))`));
+for(const [x,y] of [[0,0],[.35,0],[.24,.24],[.351,0],['NaN',1],[0,'Infinity']])
+  assert.deepEqual(demand(x,y),[0,0]);
+assert.deepEqual(demand(0,-1),[1000,0]);
+assert.deepEqual(demand(0,1),[-1000,0]);
+assert.deepEqual(demand(1,0),[0,1000]);
+assert.deepEqual(demand(-1,0),[0,-1000]);
+assert.deepEqual(demand(1,-1),[707,707]);
+assert.deepEqual(demand(-1,-1),[707,-707]);
+assert.deepEqual(demand(1,1),[-707,707]);
+assert.deepEqual(demand(-1,1),[-707,-707]);
+for(let i=36;i<=100;i++) assert(demand(0,-i/100)[0] >= demand(0,-(i-1)/100)[0]);
+const radius=.8,maxPWM=Math.round((radius-.35)/(1-.35)*255);
+let before=demand(0,-radius);
+for(let angle=.002;angle<=Math.PI/4;angle+=.002){
+  const x=radius*Math.sin(angle),y=-radius*Math.cos(angle),pair=demand(x,y);
+  assert(pair[0]<=before[0]+1 && pair[1]>=before[1]-1);
+  assert(Math.abs(Math.hypot(...pair)-Math.hypot(...before))<=2);
+  assert.deepEqual(demand(-x,y),[pair[0],-pair[1]||0]);
+  assert.deepEqual(demand(-x,-y),pair.map(v=>-v||0));
+  before=pair;
 }
-assert.deepEqual(track(0.35), [0,0]);
-assert.deepEqual(track(-0.35), [0,0]);
-assert.deepEqual(track(0.351), [0,0]);
-assert.deepEqual(track(0.36), [4,2]);
-assert.deepEqual(track(-0.36), [4,1]);
-assert.deepEqual(track(2), [255,2]);
-assert.deepEqual(track(-1), [255,1]);
-assert.deepEqual(track('NaN'), [0,0]);
-for(let i=36;i<=100;i++) assert(track(i/100)[0] >= track((i-1)/100)[0]);
-console.log('Manual stick mapping: monotonic and continuous at deadzone');
+console.log("Arcade intent: radial dead zone, bounded signed direction, symmetry and continuous turn");
 // Real page functions and event handlers; no external controller or hardware.
 document.hidden=false;run('videoState(true,"LIVE");halt();selectProfile("keyboard",true)');
 const last=()=>JSON.parse(sent.at(-1));
@@ -104,12 +115,12 @@ function poll(ms=150){now+=ms;run('gpPoll()');}
 function expectNoSend(fn){const n=sent.length;fn();assert.equal(sent.length,n);}
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"50");
 assert.equal(wheel(-1),false);assert.equal(run("selectedCap"),50);
-key("w","KeyW");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:128,D4:1});
-key("a","KeyA");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:64,D4:1});
+key("w","KeyW");assert.deepEqual(last(),{H:"t",N:122,D1:502,D2:0});
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:476,D2:-159});
 const keyVector=run('readKeyboardSnapshot().move');
 assert(Math.abs(Math.hypot(keyVector.x,keyVector.y)-1)<1e-12,"diagonal keyboard direction is normalized");
 assert.equal(keyVector.x,keyVector.y);assert(keyVector.x<0);
-key("+","Equal");assert.equal(run("selectedCap"),60);assert.equal(last().D1,153);
+key("+","Equal");assert.equal(run("selectedCap"),60);assert.equal(run(`demandPWM(${last().D1},${last().D2})`),153);
 key("w","KeyW",true);key("a","KeyA",true);assert.equal(last().N,100);
 key("w","KeyW");key(" ","Space");assert.equal(last().N,100);expectNoSend(()=>key("w","KeyW",false,true));key("w","KeyW");key("s","KeyS");assert.equal(last().N,100);
 key("w","KeyW",true);key("s","KeyS",true);run('halt()');
@@ -181,36 +192,11 @@ const diag=run('radialStick(1,-1)');assert.equal(diag.strength,1);
 assert(Math.abs(Math.hypot(diag.x,diag.y)-1)<1e-12);
 assert.equal(run('radialStick(.24,.24).strength'),0);
 assert(run('radialStick(.3,.3).strength')>0);
-assert.equal(element("gptoggle").textContent,"ARCADE");
-// Exercise the real Arcade mixer, not a second implementation of it.
-const arcade=(x,y)=>JSON.parse(run(`JSON.stringify(arcadeTracks(radialStick(${x},${y})))`));
-const signed=t=>[t[0]*(t[1]===2?-1:1),t[2]*(t[3]===2?-1:1)];
-for (const [x,y] of [[0,0],[.35,0],[.24,.24],[.351,0],['NaN',1],[0,'Infinity']])
-  assert.deepEqual(arcade(x,y),[0,0,0,0]);
-assert.deepEqual(arcade(0,-1),[255,1,255,1]);
-assert.deepEqual(arcade(0,1),[255,2,255,2]);
-assert.deepEqual(arcade(1,0),[255,2,255,1]);
-assert.deepEqual(arcade(-1,0),[255,1,255,2]);
-assert.deepEqual(arcade(1,-1),[0,0,255,1]);
-assert.deepEqual(arcade(-1,-1),[255,1,0,0]);
-assert.deepEqual(arcade(1,1),[255,2,0,0]);
-assert.deepEqual(arcade(-1,1),[0,0,255,2]);
-const radius=.8,maxPWM=Math.round((radius-.35)/(1-.35)*255);
-let previous=signed(arcade(0,-radius));
-assert.deepEqual(previous,[maxPWM,maxPWM]);
-// Fixed deflection through the former 22.5-degree sector boundary. Both
-// targets vary continuously (apart from integer PWM rounding), outer output
-// stays at the requested radial strength, and no side jumps to half PWM.
-for(let angle=.002;angle<=Math.PI/4;angle+=.002){
-  const x=radius*Math.sin(angle),y=-radius*Math.cos(angle);
-  const pair=signed(arcade(x,y));
-  assert.equal(pair[1],maxPWM);
-  assert(pair[0]<=previous[0] && previous[0]-pair[0]<=2);
-  assert.deepEqual(signed(arcade(-x,y)),[pair[1],pair[0]]);
-  assert.deepEqual(signed(arcade(-x,-y)),pair.map(v=>-v||0));
-  previous=pair;
-}
-console.log("Arcade mapping: neutral, cardinal/diagonal, symmetry and continuous turn through former sectors");
+assert(!fs.readFileSync('deck/index.html','utf8').includes('id="gpmode"'),"only Arcade gamepad UI remains");
+// Check the previous discrete direction and cap convention (track math now
+// lives in the C++ test). Reverse diagonals preserve the original rear path.
+assert.deepEqual(Array.from(run('directionDemand(6,128)')),[-476,159]);
+assert.deepEqual(Array.from(run('directionDemand(8,128)')),[-476,-159]);
 assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.9,.01))')),{pan:-1,tilt:0});
 assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.3,-.3))')),{pan:-1,tilt:-1});
 pads=[gp];expectNoSend(()=>poll()); // held stick on connect is not armed
@@ -219,27 +205,28 @@ gp.axes=[.3,-.3,0,0];expectNoSend(()=>poll());assert.equal(run('padNeedsNeutral'
 gp.axes=[0,0,.3,.3];expectNoSend(()=>poll());assert.equal(run('padNeedsNeutral'),true);
 gp.axes=[0,0,0,0];gp.buttons[2].pressed=true;expectNoSend(()=>poll()); // even a held button blocks arm
 gp.buttons[2].pressed=false;poll();gp.axes[1]=-.675;poll();
-assert.equal(last().N,120);assert.equal(last().D1,128);assert.equal(last().D3,128);
+assert.deepEqual(last(),{H:"t",N:122,D1:500,D2:0});
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"50");
-gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);assert.equal(run("gpMode"),"simplified");
+gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
 gp.buttons[3].pressed=false;expectNoSend(()=>poll()); // held directional stick cannot restart after STOP
-gp.axes=[0,0,0,0];poll();gp.axes[1]=-.675;poll();assert.equal(last().N,120);
+gp.axes=[0,0,0,0];poll();gp.axes[1]=-.675;poll();assert.equal(last().N,122);
 expectNoSend(()=>{key("w","KeyW");key("+","Equal");wheel(-1);});
 gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
-// A gradual intentional turn changes the paired N120 target without
-// touching the camera path, and retains the 150 ms analog throttle.
+// A gradual intended turn changes normalized body demand, not camera,
+// and retains the 150 ms analog throttle.
 gp.axes=[0,-.8,0,0];poll();
-assert.equal(last().N,120);assert.equal(last().D1,maxPWM);assert.equal(last().D3,maxPWM);
+assert.equal(last().N,122);assert.equal(last().D2,0);
+assert(Math.abs(run(`demandPWM(${last().D1},${last().D2})`)-maxPWM)<=1);
 gp.axes=[.05,-.8,0,0];expectNoSend(()=>poll(50));
-poll(100);assert.deepEqual([last().D1,last().D2,last().D3,last().D4],arcade(.05,-.8));
-assert(last().D1<maxPWM && last().D1>maxPWM/2);
+poll(100);assert.deepEqual([last().D1,last().D2],demand(.05,-.8));
+assert(last().D2>0);
 expectNoSend(()=>poll(150)); // steady target coalesces
 gp.axes=[.10,-.8,0,0];poll();
-assert.deepEqual([last().D1,last().D2,last().D3,last().D4],arcade(.10,-.8));
+assert.deepEqual([last().D1,last().D2],demand(.10,-.8));
 gp.axes=[0,0,0,0];poll(1);assert.equal(last().N,100); // neutral bypasses throttle
-// At full diagonal the outer track remains bounded by radial strength;
-// the continuously mixed inner track reaches zero.
-gp.axes=[1,-1,0,0];poll();assert.deepEqual(last(),{H:"t",N:120,D1:0,D2:0,D3:255,D4:1});
+// Full diagonal sends a bounded radial body vector; actual track mixing is
+// checked in the production UNO C++ mixer test.
+gp.axes=[1,-1,0,0];poll();assert.deepEqual(last(),{H:"t",N:122,D1:707,D2:707});
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"100");
 gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);
 run('centerCamera()');poll();gp.axes[2]=.39;poll();tick(150);assert.equal(last().D2,84);
@@ -254,18 +241,15 @@ assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:74},{
 // STOP/neutral gate does not retain a stale camera snapshot while rearming.
 run('halt(true)');assert.equal(last().N,100);expectNoSend(()=>tick(150));
 gp.axes=[0,0,0,0];poll();expectNoSend(()=>tick(150));
-run('setGpMode("manual");centerCamera()');gp.axes=[0,0,0,0];poll();
-gp.buttons[14].pressed=gp.buttons[13].pressed=true;poll();lookStart=sent.length;tick(150);
-assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:96},{H:"t",N:5,D1:2,D2:96}]);
-gp.buttons[14].pressed=gp.buttons[13].pressed=false;poll();
-// Both independent vertical sticks can still request full speed at once,
-// including nonzero unused horizontal components (no cross-track scaling).
-gp.axes=[.4,-1,.7,-1];poll();assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:1,D3:255,D4:1});
-gp.axes=[0,-1,0,1];poll();assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:2,D3:255,D4:1});
+// In the sole Arcade profile the right stick remains camera-only,
+// regardless of what the removed legacy track preference used to be.
+gp.axes=[0,0,0,0];poll();gp.axes=[0,0,0,-1];poll();
+expectNoSend(()=>{gp.axes=[0,0,0,-.8];poll();});
+gp.axes=[0,-1,0,-1];poll();assert.deepEqual(last(),{H:"t",N:122,D1:1000,D2:0});
 events.get("gamepaddisconnected")({gamepad:gp});pads=[];assert.equal(last().N,100);
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
 pads=[gp];expectNoSend(()=>poll());gp.mapping="";gp.axes=[0,0,0,0];expectNoSend(()=>poll());
-gp.mapping="standard";poll();poll();gp.axes[1]=-1;poll();assert.equal(last().N,120);
+gp.mapping="standard";poll();poll();gp.axes[1]=-1;poll();assert.equal(last().N,122);
 run('selectProfile("keyboard")');assert.equal(last().N,100);expectNoSend(()=>poll());
 assert.equal(run('ageP95({bins:[0,0,0,0,0,0]},{bins:[0,3,7,0,0,0]})'),"≤67 ms");
 assert.equal(run('deviceDelta({sample_us:2000,captured:4},{sample_us:1000,captured:1},"captured")'),"—");
@@ -279,25 +263,25 @@ assert(!("G" in last()));
 element("gyroAssist").checked=true;element("gyroAssist").onchange();
 assert.equal(last().N,100);
 assert.equal(run("pilotIntent"),false);
-run('drive(1)');assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:128,D4:1,G:1});
-run('drive(2)');assert.equal(last().G,1);assert.equal(last().D2,2);
+run('drive(1)');assert.deepEqual(last(),{H:"t",N:122,D1:502,D2:0,G:1});
+run('drive(2)');assert.equal(last().G,1);assert.equal(last().D1,-502);
 run('drive(3)');assert(!("G" in last()));
 run('drive(5)');assert(!("G" in last()));
 run('drive(9)');assert.equal(last().N,100);
 run('selectProfile("touch");drive(1)');assert.equal(last().G,1);
-run('selectProfile("gamepad");setGpMode("simplified")');
+run('selectProfile("gamepad")');
 gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,0];poll();
-assert.equal(last().G,1);assert.equal(last().D1,255);
+assert.equal(last().G,1);assert.equal(last().D1,1000);
 // A sub-PWM steering component still cancels assistance. The assist bit is
 // part of the target key; do not infer intent from equal rounded outputs.
 gp.axes=[.0001,-1,0,0];expectNoSend(()=>poll(50));
-poll(100);assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:1,D3:255,D4:1});
+poll(100);assert.deepEqual(last(),{H:"t",N:122,D1:1000,D2:0});
 gp.axes=[0,-1,0,0];poll();assert.equal(last().G,1);
-gp.axes=[.1,-1,0,0];poll();assert(!("G" in last()));assert(last().D1<last().D3);
-gp.axes=[0,1,0,0];poll();assert.equal(last().G,1);assert.equal(last().D2,2);
+gp.axes=[.1,-1,0,0];poll();assert(!("G" in last()));assert(last().D2>0);
+gp.axes=[0,1,0,0];poll();assert.equal(last().G,1);assert.equal(last().D1,-1000);
 gp.axes=[1,0,0,0];poll();assert(!("G" in last()));
-run('setGpMode("manual")');gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,-1];poll();
-assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:1,D3:255,D4:1});
+gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,-1];poll();
+assert.deepEqual(last(),{H:"t",N:122,D1:1000,D2:0,G:1});
 element("gyroAssist").checked=false;element("gyroAssist").onchange();
 assert.equal(last().N,100);
 expectNoSend(()=>poll()); // held sticks must be released again
@@ -330,9 +314,9 @@ console.log("Unconfirmed handshake remains disconnected until explicit retry");
 // read-only poll hitting the bounded UART queue must not cancel movement.
 element("sessionBtn").onclick();WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
 run('videoState(true,"LIVE");drive(1)');
-assert.equal(last().N,120);
+assert.equal(last().N,122);
 const outcome=(status,N,ticket=0,replaced=0)=>WS.last.onmessage({data:JSON.stringify({dispatch:status,N,ticket,replaced})});
-outcome("accepted",120,41);
+outcome("accepted",122,41);
 expectNoSend(()=>outcome("busy",21));
 assert.equal(run("pilotIntent"),true);
 run('setServo("pan",100)');
@@ -340,12 +324,12 @@ outcome("accepted",5,42);
 outcome("expired",5,42);
 assert.equal(run("panKnown"),false);
 assert.equal(run("pilotIntent"),true);
-outcome("busy",120);
+outcome("busy",122);
 assert.equal(last().N,100);
 assert.equal(run("pilotIntent"),false);
 run('drive(1)');
-outcome("accepted",120,43);
-outcome("cancelled",120,41); // older target was cancelled, not current intent
+outcome("accepted",122,43);
+outcome("cancelled",122,41); // older target was cancelled, not current intent
 assert.equal(run("pilotIntent"),true);
 run('halt(true)');
 assert.equal(last().N,100);

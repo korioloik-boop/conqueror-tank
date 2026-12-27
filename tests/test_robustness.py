@@ -174,6 +174,23 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda:p.STOP in self.commands,2)
         await ws.close()
 
+    async def test_manual_body_demand_proxy_and_neutral(self):
+        ws=await self.peer(self.A,deck=True)
+        forward='{"N":122,"D1":500,"D2":0,"G":1}'
+        await ws.send_str(forward)
+        await until(lambda:forward in self.commands)
+        await ws.send_str('{"N":121}')
+        await until(lambda:'{"N":121}' in self.commands)
+        await ws.send_str('{"N":122,"D1":1,"D2":-1}')
+        await until(lambda:p.STOP in self.commands)
+        after=len(self.commands)
+        # A new explicit demand can drive again; release closes that lease.
+        turn='{"N":122,"D1":500,"D2":50}'
+        await ws.send_str(turn)
+        await until(lambda:turn in self.commands[after:])
+        await ws.close()
+        await until(lambda:p.STOP in self.commands[after:])
+
     async def test_read_only_request_does_not_claim_session(self):
         async with await self.request("video-diag",self.A) as r:self.assertEqual(r.status,409)
         async with await self.request("stream",self.A) as r:self.assertEqual(r.status,409)

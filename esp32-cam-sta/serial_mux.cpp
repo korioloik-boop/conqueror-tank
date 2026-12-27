@@ -3,6 +3,7 @@
 #include "serial_mux.h"
 #include "network_transport.h"
 #include "command_dispatch.h"
+#include "manual_motion_wire.h"
 #include "cJSON.h"
 
 static String rx_uno;
@@ -36,7 +37,7 @@ static cd::Frame parse_frame(const char *blob) {
   const size_t len=strlen(blob);
   if(!len || len>cd::MaxPayload)return f;
   auto* doc=cJSON_ParseWithOpts(blob,nullptr,true);
-  if(!doc||!cJSON_IsObject(doc)||!number_in(doc,"N",1,121)){cJSON_Delete(doc);return f;}
+  if(!doc||!cJSON_IsObject(doc)||!number_in(doc,"N",1,manual_motion_wire::Opcode)){cJSON_Delete(doc);return f;}
   const int n=number(doc,"N");
   f.opcode=uint8_t(n);
   cd::Kind kind=cd::Kind::Invalid;
@@ -61,6 +62,17 @@ static cd::Frame parse_frame(const char *blob) {
                       (!number(doc,"D3")||!number(doc,"D4"));
       }
       break;
+    case manual_motion_wire::Opcode: {
+      const auto input = manual_motion_wire::classify(
+        number_in(doc,"D1",-manual_motion_wire::Scale,manual_motion_wire::Scale) &&
+        number_in(doc,"D2",-manual_motion_wire::Scale,manual_motion_wire::Scale),
+        number(doc,"D1"), number(doc,"D2"));
+      if(input != manual_motion_wire::Kind::Invalid) {
+        kind=cd::Kind::DriveLatest;
+        priority_stop=input==manual_motion_wire::Kind::Neutral;
+      }
+      break;
+    }
     case 5:
       if(number_in(doc,"D1",1,3)&&number_in(doc,"D2",INT16_MIN,INT16_MAX))
         kind=number(doc,"D1")==1?cd::Kind::Pan:number(doc,"D1")==2?cd::Kind::Tilt:cd::Kind::Both;

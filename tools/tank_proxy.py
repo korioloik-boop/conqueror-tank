@@ -233,7 +233,7 @@ async def stream(request):
 
 
 # ---- Sole WebSocket and independent pilot renewal -------------------------
-MOTION = {1, 2, 3, 4, 101, 102, 120}
+MOTION = {1, 2, 3, 4, 101, 102, 120, 122}
 STOP = '{"H":"t","N":100}'
 PILOT_TTL = 1.5
 
@@ -246,11 +246,16 @@ def _command(data):
     except (ValueError, TypeError):
         return None
 
+def _valid_arcade(obj):
+    return all(type(obj.get(k)) is int and -1000 <= obj[k] <= 1000 for k in ("D1", "D2"))
+
+
 def _motion_stop(obj):
     n = obj["N"]
     return (n == 102 and obj.get("D1") == 9) or (n == 120 and
         (obj.get("D1") == 0 or obj.get("D2") == 0) and
-        (obj.get("D3") == 0 or obj.get("D4") == 0))
+        (obj.get("D3") == 0 or obj.get("D4") == 0)) or (n == 122 and
+        _valid_arcade(obj) and abs(obj["D1"]) <= 1 and abs(obj["D2"]) <= 1)
 
 class Control:
     """Movement permission expires independently of network/session activity."""
@@ -292,6 +297,7 @@ class Control:
                 if ok:self.pilot_at=now
                 return ok
             if n in MOTION:
+                if n == 122 and not _valid_arcade(obj):return False
                 if _motion_stop(obj):
                     self.pilot=False
                     return await self._send(STOP)

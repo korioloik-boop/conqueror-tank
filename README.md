@@ -47,19 +47,19 @@ firmware for `esp32:esp32:esp32s3` with an 8 MB OTA partition scheme. The WROVER
 ```
 browser / gamepad  ──WiFi──>  proxy stack (host)  ──WiFi──>  ESP32 camera  ──serial──>  Arduino UNO  ──>  motors, servos, sensors
      the deck                 tank_proxy +                   esp32-cam-sta            stock firmware
-                              deck_server                                             + N120
+                              deck_server                                             + N120/N122
 ```
 
 - The **UNO** speaks a small JSON protocol over serial: numbered commands like
   `N102` (rocker drive), `N5` (servo pan/tilt), `N101` (line/obstacle/follow
-  mode), `N21` (rangefinder), plus our `N120` (below).
+  mode), `N21` (rangefinder), plus our `N120` and `N122` (below).
 - The **ESP32** (`esp32-cam-sta/`) joins your WiFi in station mode, serves the
   cockpit and the camera, and forwards commands to the UNO over `Serial2`
   (GPIO3 RX / GPIO40 TX at 9600 baud). It exposes HTTP on port 80, the MJPEG
   stream on 81, a WebSocket on 82, and a raw TCP command port on 100.
 - The **deck** (`deck/index.html`) is a single-page cockpit: live video, touch
-  controls, keyboard shortcuts, snapshots, and full gamepad support with two
-  drive modes (see below). The ESP32 serves an embedded copy of it, or you can
+  controls, keyboard shortcuts, snapshots, and Arcade gamepad support
+  (see below). The ESP32 serves an embedded copy of it, or you can
   run it through the proxy stack.
 - The **proxy stack** (`tools/`) runs on a host machine for local/HTTPS access.
   One authenticated cockpit session has one video and one command connection;
@@ -88,6 +88,16 @@ N120  D1=<A speed 0-255>  D2=<A dir: 0 stop / 1 fwd / 2 back>
 
 `A` is the right track, `B` is the left track. Both directions set to `1` drive
 the tank straight forward. The reliability fork also adds an independent motor lease on the UNO and other changes described in [RELIABILITY.md](RELIABILITY.md). Physical compatibility remains to be verified.
+
+### UNO firmware: manual body intent `N122` (#57)
+
+The experimental cockpit sends two signed dimensionless demands instead of
+the paired PWM targets: `N122 D1=<forward/reverse -1000..1000>
+D2=<nose-right turn -1000..1000>` and optional explicit straight-assist G=1.
+The UNO mixes both motor targets under the existing PWM limits and lease.
+The old N120 low-level command is retained; the new cockpit needs the
+matching ESP32/UNO firmware. See [manual motion intent](docs/manual-motion-intent.md)
+for sign, scale, compatibility and verification.
 
 ### ESP32 camera: a new station-mode firmware
 
@@ -119,8 +129,8 @@ for different module revisions.
 The browser cockpit supports explicit keyboard/mouse, standard DualShock 4,
 and touch profiles. WASD selects direction independently of the selected PWM
 cap; in fullscreen the operator can deliberately capture the mouse for camera
-control. Standard DualShock defaults to continuous Arcade Drive, with independent-track
-mode, and Square to center the camera. The video diagnostics and camera target
+control. Standard DualShock uses continuous Arcade Drive, the right stick for camera
+direction, and Square to center the camera. The video diagnostics and camera target
 overlay remain local. See [controls, profiles and tests](COCKPIT.md).
 
 ## Setup

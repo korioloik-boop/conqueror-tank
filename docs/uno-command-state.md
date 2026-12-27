@@ -9,7 +9,7 @@ retained.
 
 | Supported command | Intended state effect |
 | --- | --- |
-| N1, N2, N3, N4, N102, N120 | Select/modify manual motion. A timed N2 finishes at its own deadline; neutral/stop inputs retain their original motor-stop behavior. |
+| N1, N2, N3, N4, N102, N120, N122 | Select/modify manual motion. A timed N2 finishes at its own deadline; neutral/stop inputs retain their original motor-stop behavior. |
 | N101 and local mode button | Explicitly select a pre-existing operating mode. No new autonomous behavior is added. |
 | N100, N110 | Explicit clear-all: stop the motor outputs, clear the motion lease and custom RGB request, and enter standby/programming respectively. Existing camera hold/target behavior is retained. |
 | N121 | Renew an already active, unexpired remote-motion lease; never starts motion. |
