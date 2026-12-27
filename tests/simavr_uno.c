@@ -70,6 +70,17 @@ int main(int argc,char **argv) {
     run_ms(2200);
     replies_len=0; replies[0]=0;
     check(0,"boot idle");
+    // Ordinary additional N120 field fits the production AVR JSON parser.
+    // The existing MPU register stub does not establish physical heading
+    // feedback. These checks cover admission, fallback and immediate STOP.
+    send("{\"H\":\"gyro\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1,\"G\":1}");
+    check(1,"explicit heading-request command keeps ordinary manual drive");
+    reply_once("{gyro_ok}");
+    send("{\"H\":\"raw\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
+    check(1,"unflagged equal-track request retains ordinary drive");
+    reply_once("{raw_ok}");
+    send("{\"N\":100}");
+    check(0,"STOP after heading-request command");
     send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
     check(1,"manual command");
     run_ms(850); send("{\"H\":\"t\",\"N\":121}"); run_ms(900);

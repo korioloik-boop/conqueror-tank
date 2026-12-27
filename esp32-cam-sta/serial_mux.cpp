@@ -52,6 +52,8 @@ static cd::Frame parse_frame(const char *blob) {
       }
       break;
     case 120:
+      // Optional G is an opaque per-command hint interpreted by UNO, not a
+      // transport mode. Neutral must still normalize to the existing STOP.
       if(number_in(doc,"D1",0,255)&&number_in(doc,"D2",0,2)&&
          number_in(doc,"D3",0,255)&&number_in(doc,"D4",0,2)) {
         kind=cd::Kind::DriveLatest;

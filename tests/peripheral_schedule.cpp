@@ -96,6 +96,16 @@ static void calibration() {
     Wire.gyro(-12);
     for (; clockMs < 750; ++clockMs) imu.Tick(true);
     assert(Wire.gyroReads == reads + 100);
+    // The ordinary opt-in sample is independent of the legacy accumulator.
+    // It uses the actual checked register read, bias and stock yaw sign.
+    int32_t rate = 0;
+    Wire.gyro(-12 + 131);
+    const auto sampleReads = Wire.gyroReads;
+    assert(imu.ReadHeadingRate(rate) && rate == -131);
+    assert(Wire.gyroReads == sampleReads + 1);
+    Wire.gyro(-12 - 262);
+    assert(imu.ReadHeadingRate(rate) && rate == 262);
+    Wire.gyro(-12);
     // A second calibration has its own independent sum, rather than an old
     // offset folded into the next hundred samples.
     assert(!imu.MPU6050_dveGetEulerAngles(&angle));

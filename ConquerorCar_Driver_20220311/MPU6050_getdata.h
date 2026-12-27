@@ -11,6 +11,9 @@ public:
   void Tick(bool stationary);
   void RequestCalibration();
   bool MPU6050_dveGetEulerAngles(float *Yaw);
+  // One freshly read bias-corrected raw Z sample; true on success.
+  // Independent of the legacy yaw accumulator and its time base.
+  bool ReadHeadingRate(int32_t &rate);
 
 private:
   enum Phase : uint8_t { Probe, Clock, GyroRange, AccelRange, Wake, Calibrate, Ready, Unavailable };

@@ -132,3 +132,15 @@ bool MPU6050_getdata::MPU6050_dveGetEulerAngles(float *Yaw)
   *Yaw = angle;
   return false;
 }
+
+
+// Called only by scheduled manual heading assistance. Reuse the checked,
+// timeout-enabled register access and stationary calibration; no integration
+// or stale yaw from the legacy mode, and no retry loop.
+bool MPU6050_getdata::ReadHeadingRate(int32_t &rate)
+{
+  int16_t gz;
+  if (phase != Ready || !readGyroZ(gz)) return false;
+  rate = int32_t(offset) - gz;
+  return true;
+}
