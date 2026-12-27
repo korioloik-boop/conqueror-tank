@@ -124,9 +124,12 @@ for general distribution needs runtime provisioning ([#14](https://github.com/ko
   compiler (`c++` or set `CXX` to the g++/clang++ executable). Prefer
   `make test PYTHON=python` inside the venv. Without Make run `python tools/firmware.py test`.
 - On Debian/Ubuntu install `build-essential simavr libsimavr-dev libsimavrparts1`,
-  build UNO, then run `tools/test_uno_simavr.sh`. CI runs this real AVR CPU simulation
-  on Linux, and compiles all three profiles on clean Windows, macOS and Linux runners.
-  CI never flashes a board.
+  build UNO, then run `tools/test_uno_simavr.sh`. Automatic pull-request and
+  main-branch CI uses **Windows only**: host regressions plus real UNO, S3 and
+  WROVER builds. Open **Actions → Firmware and regression tests → Run workflow**
+  and select a ref and `full` for Windows, Linux and macOS 26 (including Linux
+  simavr), or `uno-linux` for just the Linux UNO build and simavr. CI never
+  flashes a board. Feature-branch pushes do not duplicate open PR checks.
 - Core install timed out? Retry `setup` without clearing downloads. The wrapper
   sets a 15-minute timeout if none is configured. Override in PowerShell with
   `$env:ARDUINO_NETWORK_CONNECTION_TIMEOUT='30m'` or on Unix with
