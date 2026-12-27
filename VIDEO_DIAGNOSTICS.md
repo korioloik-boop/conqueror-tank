@@ -70,3 +70,8 @@ real authorization code). S3 measured 1,087,002 → 1,091,650 program bytes
 measurement in the table applies to the earlier base only; consult the
 current build's CI logs for absolute sizes. Measurements are compile-only,
 not on-device latency, throughput or heap evolution.
+
+For the independent command-queue baseline and passive same-session counter
+collector, see [Mixed-workload diagnostics](docs/mixed-workload.md). Its
+stage percentiles are explicitly synthetic unless observed on the browser's
+own clock; it does not infer hardware command latency from video progress.
