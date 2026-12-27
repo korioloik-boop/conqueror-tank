@@ -107,7 +107,7 @@ key("w","KeyW");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:128,D4:1});
 key("a","KeyA");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:64,D4:1});
 key("+","Equal");assert.equal(run("selectedCap"),60);assert.equal(last().D1,153);
 key("w","KeyW",true);key("a","KeyA",true);assert.equal(last().N,100);
-key("w","KeyW");key("s","KeyS");assert.equal(last().N,100);
+key("w","KeyW");key(" ","Space");assert.equal(last().N,100);expectNoSend(()=>key("w","KeyW",false,true));key("w","KeyW");key("s","KeyS");assert.equal(last().N,100);
 key("w","KeyW",true);key("s","KeyS",true);run('halt()');
 run("centerCamera()");assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
 expectNoSend(()=>{key("ArrowUp","ArrowUp");tick(150);key("ArrowUp","ArrowUp",true);});
@@ -131,6 +131,9 @@ document.exitFullscreen();run('selectProfile("touch")');
 expectNoSend(()=>key("w","KeyW"));
 run('setServo("tilt",1)');assert.equal(last().D2,30);
 run('setServo("tilt",180)');assert.equal(last().D2,110);
+expectNoSend(()=>{element("pan").oninput({target:{value:"42"}});element("pan").oninput({target:{value:"45"}});});
+tick(150);assert.equal(last().D2,135);
+element("pan").oninput({target:{value:"20"}});events.get("blur")();expectNoSend(()=>tick(150));
 run('selectProfile("keyboard");selectedCap=10;renderSpeed()');key("w","KeyW");key("-","Minus");assert.equal(last().N,100);
 expectNoSend(()=>key("+","Equal"));
 run('selectProfile("gamepad")');
@@ -140,6 +143,9 @@ gp.axes=[0,0,0,0];gp.buttons[2].pressed=true;expectNoSend(()=>poll()); // even a
 gp.buttons[2].pressed=false;poll();gp.axes[1]=-.675;poll();
 assert.equal(last().N,120);assert.equal(last().D1,128);assert.equal(last().D3,128);
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"50");
+gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);assert.equal(run("gpMode"),"simplified");
+gp.buttons[3].pressed=false;expectNoSend(()=>poll()); // held directional stick cannot restart after STOP
+gp.axes=[0,0,0,0];poll();gp.axes[1]=-.675;poll();assert.equal(last().N,120);
 expectNoSend(()=>{key("w","KeyW");key("+","Equal");wheel(-1);});
 gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
 run('centerCamera()');poll();gp.axes[2]=.39;poll();tick(150);assert.equal(last().D2,84);

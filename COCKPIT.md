@@ -32,10 +32,13 @@ In gamepad mode the bar beside the chassis shows the commanded stick PWM (max
 of both tracks), returning to empty on neutral. For keyboard/touch it shows the
 selected maximum PWM, not a speed/RPM measurement. Both manual movement profiles
 use the existing atomic N120 paired motor target and the UNO's ramp; no new
-motor law or physical speed calibration is added.
+motor law or physical speed calibration is added. Analog drive updates and
+directional/slider camera commands are coalesced at roughly 150 ms to avoid
+flooding the 9600-baud UART. A neutral release and STOP bypass that throttle.
 
 Standard DualShock button mapping: **Square/B3 is index 2** (Center); Triangle
-(index 3) changes drive scheme; Circle or Options stops; Cross takes a snapshot.
+(index 3) stops immediately; Circle and Options are STOP aliases; Cross takes
+a snapshot. Change drive scheme using the explicit on-screen selector.
 All button actions are edge-triggered and a held button cannot re-arm on
 reconnect. `?gpdebug=1` (append `&gpdebug=1` if needed) displays actual browser
 axes/buttons. Unmapped controllers are displayed but cannot issue commands.
@@ -67,3 +70,11 @@ HTTP tests check the authorized diagnostic forwarding and bounded errors.
 The local mock `python tools/mock_tank.py` serves the cockpit at
 `http://127.0.0.1:8080/?diag=1&gpdebug=1` with synthetic frames/telemetry and
 logs synthetic websocket commands. It never connects to real hardware.
+
+Optional real-browser integration: use an installed Chromium headless-shell
+binary with `python tools/cockpit_browser_smoke.py --chrome PATH` (optionally
+`--screenshots build/ui-smoke`). This launches only a synthetic loopback robot,
+without physical controller, camera or motor access. Chrome 159 passed the
+direct/proxy views, desktop and emulated portrait phone, trusted fullscreen
+and pointer capture, keyboard and synthetic standard DS4 controls in this
+check. Actual Windows/Android controller mapping remains a hardware check.

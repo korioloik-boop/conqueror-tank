@@ -105,16 +105,12 @@ remotely). Notable settings:
 
 ### The cockpit, proxy, and CLI
 
-The deck, the multiplexing proxy, `deck_server.py`, `tankctl.py`, and the tuner
-are all new. Gamepad drive has two modes:
-
-- **Simplified**: left stick is 8-way drive, right stick pans and tilts the
-  camera.
-- **Manual**: both sticks are independent tank tracks (left stick = left track,
-  right stick = right track), camera on the D-pad and shoulder buttons.
-
-Triangle toggles the mode; keyboard shortcuts mirror the modes and the snapshot
-button.
+The browser cockpit supports explicit keyboard/mouse, standard DualShock 4,
+and touch profiles. WASD selects direction independently of the selected PWM
+cap; in fullscreen the operator can deliberately capture the mouse for camera
+control. Standard DualShock has proportional stick drive, independent-track
+mode, and Square to center the camera. The video diagnostics and camera target
+overlay remain local. See [controls, profiles and tests](COCKPIT.md).
 
 ## Setup
 
