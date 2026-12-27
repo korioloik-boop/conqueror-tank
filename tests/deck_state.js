@@ -106,6 +106,9 @@ assert.equal(element("speedGauge").attrs["aria-valuenow"],"50");
 assert.equal(wheel(-1),false);assert.equal(run("selectedCap"),50);
 key("w","KeyW");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:128,D4:1});
 key("a","KeyA");assert.deepEqual(last(),{H:"t",N:120,D1:128,D2:1,D3:64,D4:1});
+const keyVector=run('readKeyboardSnapshot().move');
+assert(Math.abs(Math.hypot(keyVector.x,keyVector.y)-1)<1e-12,"diagonal keyboard direction is normalized");
+assert.equal(keyVector.x,keyVector.y);assert(keyVector.x<0);
 key("+","Equal");assert.equal(run("selectedCap"),60);assert.equal(last().D1,153);
 key("w","KeyW",true);key("a","KeyA",true);assert.equal(last().N,100);
 key("w","KeyW");key(" ","Space");assert.equal(last().N,100);expectNoSend(()=>key("w","KeyW",false,true));key("w","KeyW");key("s","KeyS");assert.equal(last().N,100);
@@ -124,6 +127,35 @@ element("feed").mousemove({movementX:3,movementY:0});tick(150);assert.equal(last
 run('centerCamera()');
 element("feed").mousemove({movementX:900,movementY:0});tick(150);assert.equal(last().D2,84);
 tick(200);expectNoSend(()=>tick(150));
+// A single one-pixel event cannot start a camera move; a sequence of small
+// signed deltas does. Renewed movement on both axes gets only one bounded
+// braking lead, then the original 6/7-degree cadence at 150 ms.
+run('centerCamera()');
+element("feed").mousemove({movementX:1,movementY:-1});expectNoSend(()=>tick(150));
+function dualMouse(expectAngle) {
+  const start=sent.length;element("feed").mousemove({movementX:1,movementY:-1});tick(150);
+  assert.deepEqual(sent.slice(start).map(x=>JSON.parse(x)),[
+    {H:"t",N:5,D1:1,D2:expectAngle},{H:"t",N:5,D1:2,D2:expectAngle}]);
+}
+for(const target of [84,74,67,60]) dualMouse(target);
+assert.equal(run('camLeadUsed.pan && camLeadUsed.tilt'),true);
+expectNoSend(()=>tick(150)); // no renewed input: no new goal after expiry
+// One mouse impulse spanning two timer ticks is not sustained fresh input.
+run('centerCamera()');element("feed").mousemove({movementX:3,movementY:0});tick(0);assert.equal(last().D2,84);
+tick(150);assert.equal(last().D2,77);assert.equal(run('camLeadUsed.pan'),false);
+// Reversal starts a new bounded direction (no stale lead), and center resets
+// residual small deltas from a previously captured input.
+element("feed").mousemove({movementX:-2,movementY:0});tick(150);assert.equal(last().D2,83);
+run('centerCamera()');element("feed").mousemove({movementX:1,movementY:0});
+run('centerCamera()');element("feed").mousemove({movementX:1,movementY:0});expectNoSend(()=>tick(150));
+run('setServo("tilt",108)');element("feed").mousemove({movementX:0,movementY:3});tick(150);assert.equal(last().D2,110);
+element("feed").mousemove({movementX:0,movementY:3});expectNoSend(()=>tick(150));
+// The two desktop look sources share a snapshot, not state: an arrow on one
+// axis overrides opposing mouse input on that axis only. Neither affects WASD.
+run('centerCamera()');key("ArrowLeft","ArrowLeft");
+const desktopStart=sent.length;element("feed").mousemove({movementX:25,movementY:-25});tick(150);
+assert.deepEqual(sent.slice(desktopStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:96},{H:"t",N:5,D1:2,D2:84}]);
+assert.equal(run('heldDir()'),9);key("ArrowLeft","ArrowLeft",true);
 key("w","KeyW");events.get("blur")();
 assert.equal(last().N,100);assert.equal(run("locked()"),false);
 expectNoSend(()=>key("w","KeyW",false,true));
@@ -139,7 +171,22 @@ run('selectProfile("keyboard");selectedCap=10;renderSpeed()');key("w","KeyW");ke
 expectNoSend(()=>key("+","Equal"));
 run('selectProfile("gamepad")');
 const gp={index:0,id:"Synthetic DS4",connected:true,mapping:"standard",axes:[0,-1,0,0],buttons:Array.from({length:17},()=>({pressed:false}))};
+// A snapshot is independent of the mutable browser Gamepad object. Test the
+// normalized radial direction and strength without issuing any commands.
+c.padFixture=gp;
+const sampled=run('readPadSnapshot(padFixture)');gp.axes[1]=0;gp.buttons[2].pressed=true;
+assert.equal(sampled.axes[1],-1);assert.equal(sampled.buttons[2],false);
+gp.axes[1]=-1;gp.buttons[2].pressed=false;
+const diag=run('radialStick(1,-1)');assert.equal(diag.strength,1);
+assert(Math.abs(Math.hypot(diag.x,diag.y)-1)<1e-12);
+assert.equal(run('radialStick(.24,.24).strength'),0);
+assert(run('radialStick(.3,.3).strength')>0);
+assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.9,.01))')),{pan:-1,tilt:0});
+assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.3,-.3))')),{pan:-1,tilt:-1});
 pads=[gp];expectNoSend(()=>poll()); // held stick on connect is not armed
+// Both paired-axis radial neutral checks agree with the movement mapper.
+gp.axes=[.3,-.3,0,0];expectNoSend(()=>poll());assert.equal(run('padNeedsNeutral'),true);
+gp.axes=[0,0,.3,.3];expectNoSend(()=>poll());assert.equal(run('padNeedsNeutral'),true);
 gp.axes=[0,0,0,0];gp.buttons[2].pressed=true;expectNoSend(()=>poll()); // even a held button blocks arm
 gp.buttons[2].pressed=false;poll();gp.axes[1]=-.675;poll();
 assert.equal(last().N,120);assert.equal(last().D1,128);assert.equal(last().D3,128);
@@ -149,10 +196,30 @@ gp.buttons[3].pressed=false;expectNoSend(()=>poll()); // held directional stick 
 gp.axes=[0,0,0,0];poll();gp.axes[1]=-.675;poll();assert.equal(last().N,120);
 expectNoSend(()=>{key("w","KeyW");key("+","Equal");wheel(-1);});
 gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
+// A normalized full diagonal retains the original bounded track mapping.
+gp.axes=[1,-1,0,0];poll();assert.deepEqual(last(),{H:"t",N:120,D1:127,D2:1,D3:255,D4:1});
+assert.equal(element("speedGauge").attrs["aria-valuenow"],"100");
+gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);
 run('centerCamera()');poll();gp.axes[2]=.39;poll();tick(150);assert.equal(last().D2,84);
 run('centerCamera()');gp.axes=[0,0,0,0];poll();gp.axes[2]=1;poll();tick(150);assert.equal(last().D2,84);
-run('setGpMode("manual")');gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,1];poll();
-assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:2,D3:255,D4:1});
+// Right-stick circular dead zone and eight-way look, with unchanged per-axis
+// fixed rate independent of magnitude. No frame from a neutral radial pair.
+run('centerCamera()');gp.axes=[0,0,0,0];poll();gp.axes=[0,0,.24,-.24];poll();expectNoSend(()=>tick(150));
+let lookStart=sent.length;gp.axes=[0,0,.3,-.3];poll();tick(150);
+assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:84},{H:"t",N:5,D1:2,D2:84}]);
+lookStart=sent.length;gp.axes=[0,0,.9,-.9];poll();tick(150);
+assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:74},{H:"t",N:5,D1:2,D2:74}]);
+// STOP/neutral gate does not retain a stale camera snapshot while rearming.
+run('halt(true)');assert.equal(last().N,100);expectNoSend(()=>tick(150));
+gp.axes=[0,0,0,0];poll();expectNoSend(()=>tick(150));
+run('setGpMode("manual");centerCamera()');gp.axes=[0,0,0,0];poll();
+gp.buttons[14].pressed=gp.buttons[13].pressed=true;poll();lookStart=sent.length;tick(150);
+assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:96},{H:"t",N:5,D1:2,D2:96}]);
+gp.buttons[14].pressed=gp.buttons[13].pressed=false;poll();
+// Both independent vertical sticks can still request full speed at once,
+// including nonzero unused horizontal components (no cross-track scaling).
+gp.axes=[.4,-1,.7,-1];poll();assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:1,D3:255,D4:1});
+gp.axes=[0,-1,0,1];poll();assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:2,D3:255,D4:1});
 events.get("gamepaddisconnected")({gamepad:gp});pads=[];assert.equal(last().N,100);
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
 pads=[gp];expectNoSend(()=>poll());gp.mapping="";gp.axes=[0,0,0,0];expectNoSend(()=>poll());

@@ -564,7 +564,7 @@ function beginPilot(o) {
 function resetIntent() {
   pilotIntent = false;
   padNeedsNeutral = true;
-  held.clear(); clearCameraInput(); releaseMouse();
+  inputSources.keyboard.driveKeys.clear(); clearCameraInput(); releaseMouse();
   GP.dir = 9; tankState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
@@ -652,6 +652,10 @@ for (const b of document.querySelectorAll(".modes button")) {
 const panEl=$("pan"), tiltEl=$("tilt");
 let panVal=90, tiltVal=90, panKnown=false, tiltKnown=false;
 const limits={pan:[0,180],tilt:[30,110]}, CAM_RATE=45, CAM_TICK_MS=150;
+// CameraMotion.h needs ~3 degrees of braking distance at its nominal cruise.
+// A one-time target lead after sustained input lets the UNO cruise instead of
+// braking toward every short waypoint. It does NOT increase the servo rate.
+const CAM_BRAKE_LEAD=3, MOUSE_INTENT_MS=180, MOUSE_THRESHOLD=2;
 const clamp=(axis,val)=>Math.min(limits[axis][1],Math.max(limits[axis][0],Math.round(val)));
 function drawTarget() {
   panEl.value=180-panVal; tiltEl.value=180-tiltVal;
@@ -673,29 +677,44 @@ function setServo(axis,val) {
 }
 function centerCamera() {
   if(!canPilot()) return;
-  releaseDrive(); held.clear(); GP.dir=9; clearCameraInput();
+  releaseDrive(); inputSources.keyboard.driveKeys.clear(); GP.dir=9; clearCameraInput();
   // No old stick/keyboard/mouse intent may overwrite Center on the next tick.
   padNeedsNeutral=true;
   if(send({H:"t",N:5,D1:3,D2:90})){panVal=tiltVal=90;panKnown=tiltKnown=true;drawTarget();}
 }
 $("centerbtn").onclick=centerCamera;
-const touchPending={pan:null,tilt:null};
 function touchTarget(axis,e) {
-  if(profile==="touch" && canPilot()) touchPending[axis]=180-Number(e.target.value);
+  if(profile==="touch" && canPilot()) inputSources.touch[axis]=180-Number(e.target.value);
   else drawTarget();
 }
 panEl.oninput=e=>touchTarget("pan",e);
 tiltEl.oninput=e=>touchTarget("tilt",e);
 
 let profile="keyboard", mouseEnabled=false, pointerRequested=false;
-const camHeld=new Set(), held=new Set();
-let mousePan=0, mouseTilt=0, mousePanUntil=0, mouseTiltUntil=0;
-let gpPan=0,gpTilt=0,gpInputAt=0;
+// Each device writes only its own state; the chosen profile reads an input
+// snapshot before the existing command/update path. No second motion model.
+const emptyMouseAxis=()=>({dir:0,until:0,residual:0,eventAt:-Infinity,revision:0,consumed:0});
+const emptyPadLook=()=>({pan:0,tilt:0,sampledAt:-Infinity,consumedAt:-Infinity});
+const inputSources={
+  keyboard:{driveKeys:new Set(),lookKeys:new Set()},
+  mouse:{pan:emptyMouseAxis(),tilt:emptyMouseAxis()},
+  touch:{pan:null,tilt:null},
+  gamepad:emptyPadLook()
+};
 const camCarry={pan:0,tilt:0}, camLast={pan:0,tilt:0};
+const camStarted={pan:false,tilt:false}, camLeadUsed={pan:false,tilt:false};
+function resetCameraAxis(axis,dir=0) {
+  camCarry[axis]=0;camLast[axis]=dir;camStarted[axis]=camLeadUsed[axis]=false;
+}
+function clearPadCamera(){
+  const look=inputSources.gamepad;
+  look.pan=look.tilt=0;look.sampledAt=look.consumedAt=-Infinity;
+}
 function clearCameraInput() {
-  camHeld.clear();touchPending.pan=touchPending.tilt=null;mousePan=mouseTilt=mousePanUntil=mouseTiltUntil=0;
-  gpPan=gpTilt=gpInputAt=0;
-  camCarry.pan=camCarry.tilt=camLast.pan=camLast.tilt=0;
+  inputSources.keyboard.lookKeys.clear();inputSources.touch.pan=inputSources.touch.tilt=null;
+  inputSources.mouse.pan=emptyMouseAxis();inputSources.mouse.tilt=emptyMouseAxis();
+  clearPadCamera();
+  resetCameraAxis("pan");resetCameraAxis("tilt");
 }
 const isFullscreen=()=>!!document.fullscreenElement;
 const locked=()=>mouseEnabled && profile==="keyboard" && isFullscreen() && document.pointerLockElement===feed;
@@ -735,13 +754,27 @@ document.addEventListener("pointerlockchange",()=>{
 });
 document.addEventListener("pointerlockerror",()=>{pointerRequested=false;releaseMouse();toast("Mouse capture unavailable");});
 document.addEventListener("fullscreenchange",()=>{if(!isFullscreen())halt();else renderMouse();});
+function recordMouseDelta(axis,delta,now) {
+  if(!Number.isFinite(delta) || delta===0)return;
+  const m=inputSources.mouse[axis];
+  if(now-m.eventAt>=MOUSE_INTENT_MS)m.residual=0;
+  m.eventAt=now;
+  // High-poll-rate mice can deliver a sequence of one-pixel events. Accumulate
+  // signed displacement within the short intent window instead of discarding
+  // it; a lone small event after idle cannot start motion or flip direction.
+  m.residual+=delta;
+  if(Math.abs(m.residual)>=MOUSE_THRESHOLD){
+    m.dir=Math.sign(m.residual);m.residual=0;
+  } else if(now>=m.until || Math.sign(delta)!==m.dir) return;
+  // A small same-direction event also renews an already established intent.
+  m.until=now+MOUSE_INTENT_MS;m.revision++;
+}
 feed.addEventListener("mousemove",e=>{
   if(!locked() || !canPilot())return;
   const now=performance.now();
-  // Magnitude does not scale servo rate. Each axis is a short signed intent;
-  // no motion continues after mouse inactivity (no queued long-range targets).
-  if(Math.abs(e.movementX)>=2){mousePan=-Math.sign(e.movementX);mousePanUntil=now+180;}
-  if(Math.abs(e.movementY)>=2){mouseTilt=Math.sign(e.movementY);mouseTiltUntil=now+180;}
+  // Magnitude never scales speed; only signed direction and short activity.
+  recordMouseDelta("pan",-e.movementX,now);
+  recordMouseDelta("tilt",e.movementY,now);
 });
 function selectProfile(next, initial=false) {
   if(!["keyboard","gamepad","touch"].includes(next))return;
@@ -755,34 +788,61 @@ function selectProfile(next, initial=false) {
   renderMouse();
 }
 for(const b of document.querySelectorAll("button[data-profile]")) b.onclick=()=>selectProfile(b.dataset.profile);
-function stepCamera(axis,dir) {
-  if(!dir){camCarry[axis]=camLast[axis]=0;return;}
-  if(camLast[axis]!==dir){camCarry[axis]=0;camLast[axis]=dir;}
+function stepCamera(axis,dir,freshIntent) {
+  if(!dir){resetCameraAxis(axis);return;}
+  if(camLast[axis]!==dir)resetCameraAxis(axis,dir);
   // Exact nominal target increment averaged over ticks; no delayed catch-up.
   if(axis==="pan"?!panKnown:!tiltKnown)return; // establish a target with Center or the touch slider first
   const amount=camCarry[axis]+dir*CAM_RATE*CAM_TICK_MS/1000;
   const step=Math.trunc(amount);camCarry[axis]=amount-step;
   const value=axis==="pan"?panVal:tiltVal;
-  if(!setServo(axis,value+step)) camCarry[axis]=0;
+  // The planner brakes at each absolute goal. Only sustained direction with
+  // renewed input gets one small braking margin, never a repeated rate boost.
+  // A single short flick keeps its existing bounded target; loss/reversal
+  // clears the directional bookkeeping. The firmware limits actual velocity.
+  const lead=camStarted[axis] && freshIntent && !camLeadUsed[axis]?dir*CAM_BRAKE_LEAD:0;
+  if(setServo(axis,value+step+lead)) {
+    camStarted[axis]=true;
+    if(lead)camLeadUsed[axis]=true;
+  } else camCarry[axis]=0;
+}
+function readCameraSnapshot(now) {
+  if(profile==="touch"){
+    const targets={...inputSources.touch};
+    inputSources.touch.pan=inputSources.touch.tilt=null;
+    return {targets}; // consume pending latest absolute touch angles once
+  }
+  let pan=0,tilt=0,panFresh=false,tiltFresh=false;
+  if(profile==="keyboard" && locked()){
+    const look=readKeyboardSnapshot().look;
+    pan=look.pan;tilt=look.tilt;panFresh=!!pan;tiltFresh=!!tilt;
+    const {pan:mp,tilt:mt}=inputSources.mouse;
+    // Arrow keys override mouse intent on the same axis only. Independently
+    // collected mouse deltas are consumed here, never by the drive mapper.
+    if(!pan && now<mp.until){pan=mp.dir;panFresh=mp.revision!==mp.consumed;}
+    if(!tilt && now<mt.until){tilt=mt.dir;tiltFresh=mt.revision!==mt.consumed;}
+    mp.consumed=mp.revision;mt.consumed=mt.revision;
+  } else if(profile==="gamepad" && !padNeedsNeutral) {
+    const look=inputSources.gamepad;
+    if(now-look.sampledAt<300){
+      pan=look.pan;tilt=look.tilt;
+      const fresh=look.sampledAt!==look.consumedAt;
+      panFresh=!!pan && fresh;tiltFresh=!!tilt && fresh;
+      look.consumedAt=look.sampledAt;
+    }
+  }
+  return {pan,tilt,panFresh,tiltFresh};
 }
 function cameraTick() {
   if(!canPilot()){clearCameraInput();return;}
-  if(profile==="touch"){
+  const sample=readCameraSnapshot(performance.now());
+  if(sample.targets){
     for(const axis of ["pan","tilt"]){
-      const value=touchPending[axis];touchPending[axis]=null;
-      if(value!==null)setServo(axis,value);
+      if(sample.targets[axis]!==null)setServo(axis,sample.targets[axis]);
     }
     return;
   }
-  let pan=0,tilt=0;
-  const now=performance.now();
-  if(profile==="keyboard" && locked()){
-    pan=Number(camHeld.has("ArrowLeft"))-Number(camHeld.has("ArrowRight"));
-    tilt=Number(camHeld.has("ArrowDown"))-Number(camHeld.has("ArrowUp"));
-    if(!pan && now<mousePanUntil)pan=mousePan;
-    if(!tilt && now<mouseTiltUntil)tilt=mouseTilt;
-  } else if(profile==="gamepad" && !padNeedsNeutral && now-gpInputAt<300) {pan=gpPan;tilt=gpTilt;}
-  stepCamera("pan",pan);stepCamera("tilt",tilt);
+  stepCamera("pan",sample.pan,sample.panFresh);stepCamera("tilt",sample.tilt,sample.tiltFresh);
 }
 setInterval(cameraTick,CAM_TICK_MS);
 
@@ -791,12 +851,26 @@ setInterval(cameraTick,CAM_TICK_MS);
 const drivemap={KeyW:"N",KeyA:"W",KeyS:"S",KeyD:"E"};
 const arrows=new Set(["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"]);
 const codeOf=e=>e.code || (/^[wasd]$/i.test(e.key||"")?"Key"+e.key.toUpperCase():e.key);
-function heldDir(){
-  const n=held.has("N")&&!held.has("S"),s=held.has("S")&&!held.has("N");
-  const w=held.has("W")&&!held.has("E"),e=held.has("E")&&!held.has("W");
-  if(n&&w)return 5;if(n&&e)return 7;if(s&&w)return 6;if(s&&e)return 8;
-  return n?1:s?2:w?3:e?4:9;
+// Normalize the vector before choosing one of the existing eight directions.
+// A diagonal does not demand extra magnitude, and opposing keys cancel.
+function unitInput(x,y) {
+  const length=Math.hypot(x,y);
+  return Number.isFinite(length) && length>0?{x:x/length,y:y/length,length}:{x:0,y:0,length:0};
 }
+function octant(input) {
+  if(!input.x && !input.y)return 9;
+  return [1,7,4,8,2,6,3,5][(Math.round(Math.atan2(input.x,-input.y)/(Math.PI/4))+8)%8];
+}
+function readKeyboardSnapshot(){
+  const {driveKeys,lookKeys}=inputSources.keyboard;
+  return {
+    move:unitInput(Number(driveKeys.has("E"))-Number(driveKeys.has("W")),
+        Number(driveKeys.has("S"))-Number(driveKeys.has("N"))),
+    look:{pan:Number(lookKeys.has("ArrowLeft"))-Number(lookKeys.has("ArrowRight")),
+        tilt:Number(lookKeys.has("ArrowDown"))-Number(lookKeys.has("ArrowUp"))}
+  };
+}
+function heldDir(){return octant(readKeyboardSnapshot().move);}
 const typing=e=>e.target && (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable);
 addEventListener("keydown",e=>{
   if(e.key==="Escape"){halt();return;}
@@ -809,13 +883,14 @@ addEventListener("keydown",e=>{
   if(!canPilot())return;
   if(/^p$/i.test(e.key)){e.preventDefault();if(!e.repeat)snap();return;}
   const k=codeOf(e),dir=drivemap[k];
-  if(dir){e.preventDefault();if(!e.repeat){held.add(dir);drive(heldDir());}return;}
-  if(arrows.has(k) && locked()){e.preventDefault();if(!e.repeat)camHeld.add(k);}
+  if(dir){e.preventDefault();if(!e.repeat){inputSources.keyboard.driveKeys.add(dir);drive(heldDir());}return;}
+  if(arrows.has(k) && locked()){e.preventDefault();if(!e.repeat)inputSources.keyboard.lookKeys.add(k);}
 });
 addEventListener("keyup",e=>{
   const k=codeOf(e),dir=drivemap[k];
-  if(dir && held.has(dir)){e.preventDefault();held.delete(dir);drive(heldDir());}
-  if(arrows.has(k))camHeld.delete(k);
+  const {driveKeys,lookKeys}=inputSources.keyboard;
+  if(dir && driveKeys.has(dir)){e.preventDefault();driveKeys.delete(dir);drive(heldDir());}
+  if(arrows.has(k))lookKeys.delete(k);
 });
 // ---- LED swatches (N8), brightness (N105), snapshot ----
 for (const b of document.querySelectorAll(".sw button")) {
@@ -885,7 +960,7 @@ function changeCap(delta){
   const previous=selectedCap;
   selectedCap=Math.max(0,Math.min(100,selectedCap+delta*10));renderSpeed();
   if(previous===selectedCap)return;
-  if(!selectedCap){releaseDrive();held.clear();return;} // a cap of zero never latches a pending direction
+  if(!selectedCap){releaseDrive();inputSources.keyboard.driveKeys.clear();return;} // a cap of zero never latches a pending direction
   if(pilotIntent&&activeDirection!==9&&canPilot())drive(activeDirection);
 }
 $("speedDown").onclick=()=>changeCap(-1);$("speedUp").onclick=()=>changeCap(1);
@@ -940,20 +1015,35 @@ function setGpMode(m) {
 }
 gpSel.onchange=()=>setGpMode(gpSel.value);
 gpToggle.onclick=()=>setGpMode(gpMode==="manual"?"simplified":"manual");
-function stickDir(x,y) {
-  if(!Number.isFinite(x)||!Number.isFinite(y)||Math.hypot(x,y)<=GP_DZ)return 9;
-  return [1,7,4,8,2,6,3,5][(Math.round(Math.atan2(x,-y)/(Math.PI/4))+8)%8];
+// One circular dead-zone policy for the two paired axes of a stick. Keep
+// normalized direction separate from strength: drive scales its PWM, but
+// look quantizes direction only and uses the existing fixed per-axis rate.
+function radialStick(x,y) {
+  const u=unitInput(x,y);
+  if(u.length<=GP_DZ)return {x:0,y:0,strength:0};
+  return {x:u.x,y:u.y,strength:(Math.min(1,u.length)-GP_DZ)/(1-GP_DZ)};
 }
-function stickMagnitude(x,y){
-  const n=Math.hypot(x,y);
-  return !Number.isFinite(n)||n<=GP_DZ?0:Math.round((Math.min(1,n)-GP_DZ)/(1-GP_DZ)*255);
+const lookOctants={1:[0,-1],7:[1,-1],4:[1,0],8:[1,1],2:[0,1],6:[-1,1],3:[-1,0],5:[-1,-1],9:[0,0]};
+function stickLook(x,y){
+  const [horizontal,vertical]=lookOctants[octant(radialStick(x,y))];
+  return {pan:horizontal?-horizontal:0,tilt:vertical};
 }
-function supportedPad(g) {
-  return !!g && g.connected!==false && g.mapping==="standard" &&
-    g.axes.length>=4 && Array.from(g.axes).every(Number.isFinite) && g.buttons.length>=16;
+function readPadSnapshot(g) {
+  if(!g || g.connected===false || g.mapping!=="standard" || !g.axes || !g.buttons)return null;
+  const axes=Array.from(g.axes), buttons=Array.from(g.buttons,b=>!!b?.pressed);
+  if(axes.length<4 || !axes.every(Number.isFinite) || buttons.length<16)return null;
+  // Copy this single poll's values before any mapping/edge tests; do not keep
+  // the mutable Gamepad API object as the controller state.
+  return {index:g.index,id:g.id,axes,buttons};
 }
-function pressed(g,i){return !!g.buttons[i]?.pressed;}
-function neutralPad(g){return Array.from(g.axes).every(a=>Math.abs(a)<=GP_DZ)&&Array.from(g.buttons).every(b=>!b.pressed);}
+function pressed(g,i){return !!g.buttons[i];}
+function neutralPad(g){
+  // Arm only when both radial sticks are genuinely neutral (a diagonal
+  // just outside the circle must not arm), extra axes and all buttons too.
+  return radialStick(g.axes[0],g.axes[1]).strength===0 &&
+    radialStick(g.axes[2],g.axes[3]).strength===0 &&
+    g.axes.slice(4).every(a=>Math.abs(a)<=GP_DZ) && g.buttons.every(b=>!b);
+}
 function gpLost(){
   if(profile==="gamepad")halt();
   GP.idx=null;GP.id=null;GP.prev=[];padNeedsNeutral=true;
@@ -968,13 +1058,15 @@ function gpPoll() {
     const sample=pads.find(g=>g.index===GP.idx)||pads[0];
     gpDbg.textContent=sample?sample.id+" · "+sample.mapping+"\naxes "+Array.from(sample.axes,(a,i)=>i+":"+a.toFixed(2)).join(" ")+"\nbuttons "+Array.from(sample.buttons,(b,i)=>b.pressed?i:"").filter(x=>x!=="").join(",")+"\n"+profile+" / "+gpMode:"No controller visible to browser";
   }
-  let gp=pads.find(g=>g.index===GP.idx&&g.id===GP.id);
-  if(GP.idx!==null && !supportedPad(gp)){gpLost();gp=null;}
+  const samples=pads.map(readPadSnapshot).filter(Boolean);
+  let gp=samples.find(g=>g.index===GP.idx&&g.id===GP.id);
+  if(GP.idx!==null && !gp){gpLost();gp=null;}
   if(!gp) {
-    gp=pads.find(supportedPad);
+    gp=samples[0];
     if(gp){GP.idx=gp.index;GP.id=gp.id;padNeedsNeutral=true;GP.prev=[];}
   }
   if(!gp) {
+    clearPadCamera();
     if(pads.length){gpLamp.textContent="PAD: unmapped";gpLamp.className="bad";}
     requestAnimationFrame(gpPoll);return;
   }
@@ -982,34 +1074,37 @@ function gpPoll() {
   gpLamp.className="ok";
   if(profile!=="gamepad" || !canPilot()){
     if(profile==="gamepad" && pilotIntent)halt();
-    padNeedsNeutral=true;requestAnimationFrame(gpPoll);return;
+    padNeedsNeutral=true;clearPadCamera();requestAnimationFrame(gpPoll);return;
   }
   if(padNeedsNeutral){
+    clearPadCamera();
     if(neutralPad(gp)){padNeedsNeutral=false;GP.prev=[];}
     requestAnimationFrame(gpPoll);return;
   }
   const edge=i=>pressed(gp,i)&&!GP.prev[i];
   const stop=edge(3)||edge(1)||edge(9),center=edge(2),shot=edge(0);
-  GP.prev=Array.from(gp.buttons,b=>b.pressed);
+  GP.prev=gp.buttons.slice();
   if(stop){halt(true);requestAnimationFrame(gpPoll);return;}
   if(center){centerCamera();requestAnimationFrame(gpPoll);return;}
   if(shot)snap();
+  let look;
   if(gpMode==="manual"){
+    // Independent tracks are independent one-dimensional controls, not a
+    // two-dimensional stick. Keep full PWM possible on both at once.
     const [bSp,bDir]=stickToTrack(gp.axes[1]);
     const [aSp,aDir]=stickToTrack(gp.axes[3]);
     tankDrive(aSp,aDir,bSp,bDir,true);
-    gpPan=Number(pressed(gp,14)||pressed(gp,4))-Number(pressed(gp,15)||pressed(gp,5));
-    gpTilt=Number(pressed(gp,13)||pressed(gp,6))-Number(pressed(gp,12)||pressed(gp,7));
+    look={pan:Number(pressed(gp,14)||pressed(gp,4))-Number(pressed(gp,15)||pressed(gp,5)),
+      tilt:Number(pressed(gp,13)||pressed(gp,6))-Number(pressed(gp,12)||pressed(gp,7))};
   } else {
-    const dir=stickDir(gp.axes[0],gp.axes[1]);
-    const pwm=stickMagnitude(gp.axes[0],gp.axes[1]);
+    const move=radialStick(gp.axes[0],gp.axes[1]);
+    const dir=octant(move),pwm=Math.round(move.strength*GP_TRK_MAX);
     if(dir===9 || !pwm){if(pilotIntent)releaseDrive();}
     else drive(dir,pwm,true);
     GP.dir=dir;
-    gpPan=Math.abs(gp.axes[2])>GP_DZ?-Math.sign(gp.axes[2]):0;
-    gpTilt=Math.abs(gp.axes[3])>GP_DZ?Math.sign(gp.axes[3]):0;
+    look=stickLook(gp.axes[2],gp.axes[3]);
   }
-  gpInputAt=performance.now();
+  Object.assign(inputSources.gamepad,look,{sampledAt:performance.now()});
   requestAnimationFrame(gpPoll);
 }
 setGpMode(gpMode);

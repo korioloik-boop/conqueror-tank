@@ -53,6 +53,64 @@ must be checked by the owner on stationary hardware. Build and tests are
 not physical validation. Do not expand any limit beyond the mount's safe
 range. No motion is actuated by the development tests.
 
+## Directional cockpit waypoint smoothing (#45)
+
+The owner observed visible jerks in both camera axes while moving the mouse.
+This is distinct from the idle tilt twitch in #40; the LED refresh fix in #43
+has its own [timing evidence](LED_REFRESH.md). No physical cause has yet been
+established. Review of the cockpit found two reproducible software contributors:
+
+- A mouse event needed at least 2 pixels on one axis to renew a 180 ms intent.
+  A high-poll-rate mouse can deliver repeated 1-pixel events, so the old logic
+  discarded otherwise deliberate slow movement. Each axis now accumulates
+  short-window signed deltas, establishes direction at the same two-pixel
+  threshold, and also renews an established direction with matching small
+  events. A lone small event after inactivity does not initiate a direction;
+  magnitude does not set speed and intent still expires after 180 ms.
+- Directional absolute targets previously advanced 6/7 degrees every 150 ms
+  (nominal 45°/s). The UNO planner brakes toward each absolute target; its
+  nominal full-speed braking distance is 3°. Even perfectly paced small
+  waypoints can repeatedly induce braking before the following waypoint arrives.
+  Sustained directional movement now gets **one** additional 3° of target
+  headroom after renewed input, with all subsequent increments unchanged.
+  A short one-tick impulse or a second tick with no new mouse input gets no
+  added lead. Arrow/gamepad direction uses the same planner, and gamepad lead
+  requires a fresh poll. Inactivity, reversal, Center, loss of focus/capture
+  and link reset clear the directional bookkeeping; the last transmitted
+  target still settles and holds as before. This adds at most 3° to the final
+  requested target per uninterrupted direction; it never increases the
+  commanded velocity limit, send frequency or mechanical range. Touch absolute
+  targets and Center remain unchanged. Targets are still not measured positions.
+
+An ordinary host replay through the actual production `CameraMotion.h` with
+20 ms updates used the previous and new targets for both axes from 90°:
+
+| Target sequence (first four 150 ms ticks) | Old | New sustained |
+| --- | --- | --- |
+| Absolute angle | 84, 77, 70, 63 | 84, 74, 67, 60 |
+| Steady replay minimum estimated trajectory speed | 36–38°/s | 45°/s |
+| Below-cruise updates in 36-sample steady window in each axis | 3–4 | 0 |
+
+The replay uses independent 0/20/40 ms delivery phase and optionally ordinary
+20 ms variation in alternating packet arrivals. It checks the real fixed-point
+planner's velocity, acceleration, pulse bounds and mechanical limits, not a
+physical servo. The browser test checks the actual new input and target sequence,
+short impulses, direction changes, capture loss and limits. No UNO firmware,
+UART/JSON/baud, camera speed/acceleration or motor/lease logic has been changed
+in this patch; the embedded ESP32 cockpit is regenerated from the modified
+page. `make test` verifies the browser and host replay.
+
+This targets the specific intermediate-waypoint and mouse sampling effects.
+Actual command-delivery delay, missed main-loop ticks (see #34), LED interrupt
+interference (see #40), power supply noise, load and servo backlash remain
+possible independent contributors. The owner should compare continuous slow
+and fast mouse input in both axes while stationary, and compare the ordinary
+Center movement, which does not use this browser directional waypoint path.
+Keep the same supply/camera load and existing limits, no track movement, and
+note whether a repeated pause occurs despite continuous input or also on Center.
+Do not expand the mechanical range. The physical jerk remains unverified until
+the owner's comparison; #45 should stay open until then.
+
 ## Tests
 
 `make test` runs the production fixed-point implementation with injected
