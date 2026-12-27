@@ -1356,6 +1356,7 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
 {
   if (Application_ConquerorCarxxx0.Functional_Mode == CMD_ClearAllFunctions_Standby_mode) //Command:N100 Clear all functions to enter standby mode
   {
+    AppServo.DeviceDriverSet_Servo_stopDirectional();
     lighting.clear();
     lightingAckTag.remove(0);
     timedDriveAckTag.remove(0);
@@ -1367,6 +1368,7 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
   }
   if (Application_ConquerorCarxxx0.Functional_Mode == CMD_ClearAllFunctions_Programming_mode) //Command:N110 Clear all functions and enter programming mode
   {
+    AppServo.DeviceDriverSet_Servo_stopDirectional();
     lighting.clear();
     lightingAckTag.remove(0);
     timedDriveAckTag.remove(0);
@@ -1742,6 +1744,13 @@ void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
 #endif
       }
       break;
+      case 123: // Manual camera direction, independent of drive/motor lease.
+        if (doc["D1"].is<int>() && doc["D2"].is<int>() &&
+            doc["D1"].as<int>() >= -1 && doc["D1"].as<int>() <= 1 &&
+            doc["D2"].as<int>() >= -1 && doc["D2"].as<int>() <= 1)
+          AppServo.DeviceDriverSet_Servo_manual(doc["D1"].as<int>(), doc["D2"].as<int>());
+        // No per-renewal UART reply: existing N5 retains its tagged response.
+        break;
       case 100:                                                                            /*<Command：N 100> */
         remoteLease.clear();
         setMotor(direction_just, 0, direction_just, 0, control_disable);

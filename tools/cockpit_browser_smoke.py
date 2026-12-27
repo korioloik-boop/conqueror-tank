@@ -141,7 +141,7 @@ async def main():
           await key("a","KeyA",65,True);await asyncio.sleep(.2)
           assert any(c.get("N")==122 and c["D1"]==502 and c["D2"]==0 for c in commands[start:])
           await key("w","KeyW",87,True);await asyncio.sleep(.15)
-          assert any(c.get("N")==100 for c in commands)
+          assert any(c.get("N")==122 and c.get("D1")==0 and c.get("D2")==0 for c in commands)
           await screenshot("cockpit-desktop-mock.png")
           # Real trusted pointer/fullscreen UI actions, not synthetic DOM events.
           await click("#fullscreenBtn")
@@ -156,7 +156,8 @@ async def main():
             await call("Input.dispatchMouseEvent",{"type":"mouseWheel","x":x,"y":y,"deltaX":0,"deltaY":-120})
             await until("selectedCap===60")
             await key("ArrowUp","ArrowUp",38);await asyncio.sleep(.25);await key("ArrowUp","ArrowUp",38,True)
-            assert any(c.get("N")==5 and c.get("D1")==2 and c["D2"]<90 for c in commands)
+            assert any(c.get("N")==123 and c.get("D1")==0 and c.get("D2")==-1 for c in commands)
+            assert any(c.get("N")==123 and c.get("D1")==0 and c.get("D2")==0 for c in commands)
             await key("w","KeyW",87);await asyncio.sleep(.15)
             await key("Escape","Escape",27);await until("!locked()")
             await key("w","KeyW",87,True)
@@ -181,7 +182,15 @@ async def main():
           turn=[c for c in commands[start:] if c.get("N")==122]
           assert turn and turn[-1]["D1"]>0 and turn[-1]["D2"]>0
           assert "D3" not in turn[-1] and "D4" not in turn[-1]
-          assert any(c.get("N")==5 and c.get("D1")==1 for c in commands[start:])
+          assert any(c.get("N")==123 and c.get("D1")==-1 and c.get("D2")==0 for c in commands[start:])
+          start=len(commands)
+          await ev("__pad.axes=[0,0,.8,0]");await asyncio.sleep(.35)
+          assert any(c.get("N")==122 and c.get("D1")==0 and c.get("D2")==0 for c in commands[start:])
+          assert any(c.get("N")==123 and c.get("D1")==-1 for c in commands[start:])
+          start=len(commands)
+          await ev("__pad.axes=[0,-.675,0,0]");await asyncio.sleep(.25)
+          assert any(c.get("N")==122 and c.get("D1")==500 for c in commands[start:])
+          assert any(c.get("N")==123 and c.get("D1")==0 and c.get("D2")==0 for c in commands[start:])
           start=len(commands)
           await ev("__pad.buttons[2].pressed=true");await asyncio.sleep(.3)
           assert any(c.get("N")==5 and c.get("D1")==3 and c.get("D2")==90 for c in commands[start:])
@@ -222,10 +231,10 @@ async def main():
             await drained()
             await asyncio.sleep(.2)
             assert await ev2("!wsUp && !wantsSession")
-            count=len([c for c in commands if c["N"] in (102,120,121,122)])
+            count=len([c for c in commands if c["N"] in (102,120,121,122,123)])
             await ev2("document.getElementById('sessionBtn').click()")
             await until2("wsUp&&videoFresh")
-            assert len([c for c in commands if c["N"] in (102,120,121,122)])==count
+            assert len([c for c in commands if c["N"] in (102,120,121,122,123)])==count
             await ev2("disconnectSession()")
             await drained()
           await call("Target.closeTarget",{"targetId":target["targetId"]})

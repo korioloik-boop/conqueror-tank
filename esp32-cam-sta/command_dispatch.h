@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include "camera_intent_wire.h"
 
 // Bounded policy, not a wire codec. The adapter classifies existing
 // supported commands and supplies the bytes; Writer accepts a complete frame
@@ -12,11 +13,12 @@ constexpr uint8_t Capacity = 8;
 constexpr uint8_t NoticeCapacity = 16;
 constexpr uint32_t PendingMs = 500;
 constexpr uint32_t LeaseMs = 1600;
+constexpr uint32_t CameraPendingMs = 300;
 constexpr int Nobody = -1;
 
 enum class Kind : uint8_t {
   Invalid, Connectivity, Stop, DriveLatest, DriveDiscrete, Keepalive,
-  Pan, Tilt, Both, CameraRelative, Light, Query
+  Pan, Tilt, Both, CameraRelative, CameraLatest, CameraNeutral, DriveNeutral, Light, Query
 };
 enum class Status : uint8_t { Accepted, Connectivity, Busy, Invalid, NotOwner, NoIntent };
 enum class Outcome : uint8_t { Written, Superseded, Cancelled, Expired };
@@ -71,11 +73,14 @@ struct Metrics {
   uint32_t last_written_ticket=0;
   uint8_t pending=0, high_water=0;
   bool stop_pending=false, intent=false, motion_written=false;
+  bool camera_intent=false, camera_written=false;
 };
 
 class State {
 public:
-  explicit State(const Frame& internalStopFrame) : internal_stop_(internalStopFrame) {
+  State(const Frame& internalStopFrame,const Frame& driveNeutralFrame,const Frame& cameraNeutralFrame) :
+    internal_stop_(internalStopFrame),internal_drive_neutral_(driveNeutralFrame),
+    internal_camera_neutral_(cameraNeutralFrame) {
     internalStop();
   }
   // The transport admission gate serializes open/close before reusing a source.
@@ -86,7 +91,8 @@ public:
   }
   void close(int source) {
     if (owner_!=source || source==Nobody) return;
-    if (intent_ || motion_written_) revoke();
+    if (intent_ || motion_written_ || camera_intent_ || camera_written_ ||
+        drive_neutral_pending_ || camera_neutral_pending_) revoke();
     else cancelPending();
     owner_=Nobody; generation_=0;
   }
@@ -101,12 +107,20 @@ public:
       // Cancel ALL earlier ordinary state. Only new explicit input may follow
       // this barrier. It is never blocked by a full ordinary queue.
       cancelPending();
-      intent_=motion_written_=false;
+      intent_=motion_written_=camera_intent_=camera_written_=false;
       uint8_t replaced=0;
       if (stop_pending_ && stop_.ticket) { finish(stop_,Outcome::Superseded); replaced=1; }
       admit(f,now); stop_=f; stop_pending_=true; ++m_.stop_requests;
       water();
       return {Status::Accepted,f.opcode,f.ticket,replaced};
+    }
+    if (f.kind==Kind::DriveNeutral) {
+      cancelDrivePending(); intent_=false;
+      return admitNeutral(f,now,drive_neutral_,drive_neutral_pending_);
+    }
+    if (f.kind==Kind::CameraNeutral) {
+      cancelCameraPending(); camera_intent_=false;
+      return admitNeutral(f,now,camera_neutral_,camera_neutral_pending_);
     }
     if (f.kind==Kind::Keepalive) {
       if (!intent_) return reject(Status::NoIntent,f.opcode);
@@ -123,7 +137,8 @@ public:
     if (count_==Capacity) return reject(Status::Busy,f.opcode);
     admit(f,now);
     queue_[count_++]=f;
-    if (drive(f.kind)) { intent_=true; last_intent_=now; }
+    if (drive(f.kind)) { intent_=true; last_intent_=now; arcade_drive_=f.opcode==122; }
+    if (f.kind==Kind::CameraLatest) { camera_intent_=true; last_camera_=now; }
     water();
     return {Status::Accepted,f.opcode,f.ticket,replaced};
   }
@@ -139,6 +154,16 @@ public:
         if(stop_.ticket) finish(stop_,Outcome::Written);
         stop_pending_=false;
       } else ++m_.writer_waits;
+      return;
+    }
+    // Domain-specific release barriers cannot be blocked by ordinary work or
+    // cancel unrelated explicit motor/camera input. Global STOP remains first.
+    if(drive_neutral_pending_) {
+      if(writeNeutral(drive_neutral_,drive_neutral_pending_,write))motion_written_=false;
+      return;
+    }
+    if(camera_neutral_pending_) {
+      if(writeNeutral(camera_neutral_,camera_neutral_pending_,write))camera_written_=false;
       return;
     }
     // A changed drive target must precede any lease renewal. Otherwise a
@@ -164,7 +189,12 @@ public:
     // Keep camera absolute/relative and other actuator commands ordered.
     // Read-only telemetry never delays a pending control target.
     for(uint8_t i=0;i<count_;++i)if(queue_[i].kind!=Kind::Query){index=i;break;}
-    if(write(queue_[index],false)){finish(queue_[index],Outcome::Written);erase(index);}
+    if(write(queue_[index],false)){
+      const Kind kind=queue_[index].kind;
+      if(kind==Kind::CameraLatest)camera_written_=true;
+      else if(camera(kind))camera_intent_=camera_written_=false;
+      finish(queue_[index],Outcome::Written);erase(index);
+    }
     else ++m_.writer_waits;
   }
 
@@ -177,16 +207,30 @@ public:
   }
   Metrics metrics() const {
     Metrics s=m_;
-    s.pending=pending();s.stop_pending=stop_pending_;
+    s.pending=pending();s.stop_pending=stop_pending_||drive_neutral_pending_||camera_neutral_pending_;
     s.intent=intent_;s.motion_written=motion_written_;
+    s.camera_intent=camera_intent_;s.camera_written=camera_written_;
     return s;
   }
 
 private:
   static bool drive(Kind k){return k==Kind::DriveLatest||k==Kind::DriveDiscrete;}
   static bool absoluteCamera(Kind k){return k==Kind::Pan||k==Kind::Tilt||k==Kind::Both;}
+  static bool camera(Kind k){return absoluteCamera(k)||k==Kind::CameraRelative||k==Kind::CameraLatest;}
   uint8_t pending() const {
-    return count_+uint8_t(keep_pending_)+uint8_t(stop_pending_&&stop_.ticket);
+    return count_+uint8_t(keep_pending_)+uint8_t(stop_pending_&&stop_.ticket)+
+      uint8_t(drive_neutral_pending_&&drive_neutral_.ticket)+uint8_t(camera_neutral_pending_&&camera_neutral_.ticket);
+  }
+  Result admitNeutral(Frame f,uint32_t now,Frame& slot,bool& pendingFlag) {
+    uint8_t replaced=0;
+    if(pendingFlag&&slot.ticket){finish(slot,Outcome::Superseded);replaced=1;}
+    admit(f,now);slot=f;pendingFlag=true;++m_.stop_requests;water();
+    return {Status::Accepted,f.opcode,f.ticket,replaced};
+  }
+  template<class Writer>
+  bool writeNeutral(Frame& slot,bool& pendingFlag,Writer& write) {
+    if(!write(slot,true)){++m_.writer_waits;return false;}
+    ++m_.stop_written;if(slot.ticket)finish(slot,Outcome::Written);pendingFlag=false;return true;
   }
   void water(){if(pending()>m_.high_water)m_.high_water=pending();}
   Result reject(Status s,uint8_t n) {
@@ -226,10 +270,17 @@ private:
       if(f.kind==Kind::DriveLatest) {
         if(old.kind==Kind::DriveDiscrete)break;
         replace=old.kind==Kind::DriveLatest;
+      } else if(f.kind==Kind::CameraLatest) {
+        // A two-axis direction replaces earlier camera requests. No stale
+        // waypoint may execute after a newer manual direction is accepted.
+        replace=camera(old.kind);
       } else if(absoluteCamera(f.kind)) {
-        if(old.kind==Kind::CameraRelative ||
+        if(old.kind==Kind::CameraLatest)replace=true;
+        else if(old.kind==Kind::CameraRelative ||
            (old.kind==Kind::Both && f.kind!=Kind::Both))break;
-        replace=absoluteCamera(old.kind)&&(f.kind==Kind::Both||f.kind==old.kind);
+        else replace=absoluteCamera(old.kind)&&(f.kind==Kind::Both||f.kind==old.kind);
+      } else if(f.kind==Kind::CameraRelative) {
+        replace=old.kind==Kind::CameraLatest;
       } else if(f.kind==Kind::Query) {
         replace=old.kind==Kind::Query&&old.len==f.len&&!memcmp(old.bytes,f.bytes,f.len);
       } else break;
@@ -237,10 +288,26 @@ private:
     }
     return n;
   }
+  void cancelDrivePending() {
+    for(uint8_t i=0;i<count_;) {
+      if(!drive(queue_[i].kind)){++i;continue;}
+      finish(queue_[i],Outcome::Cancelled);erase(i);
+    }
+    if(keep_pending_){finish(keep_,Outcome::Cancelled);keep_pending_=false;}
+  }
+  void cancelCameraPending() {
+    for(uint8_t i=0;i<count_;) {
+      if(!camera(queue_[i].kind)){++i;continue;}
+      finish(queue_[i],Outcome::Cancelled);erase(i);
+    }
+  }
   void cancelPending() {
     for(uint8_t i=0;i<count_;++i)finish(queue_[i],Outcome::Cancelled);
     count_=0;
     if(keep_pending_){finish(keep_,Outcome::Cancelled);keep_pending_=false;}
+    if(drive_neutral_pending_&&drive_neutral_.ticket)finish(drive_neutral_,Outcome::Cancelled);
+    if(camera_neutral_pending_&&camera_neutral_.ticket)finish(camera_neutral_,Outcome::Cancelled);
+    drive_neutral_pending_=camera_neutral_pending_=false;
   }
   void internalStop() {
     if(stop_pending_)return;
@@ -249,27 +316,43 @@ private:
     stop_pending_=true;++m_.stop_requests;
   }
   void revoke() {
-    cancelPending();intent_=motion_written_=false;internalStop();
+    cancelPending();intent_=motion_written_=camera_intent_=camera_written_=false;internalStop();
+  }
+  void revokeDrive() {
+    cancelDrivePending();intent_=false;
+    if(!drive_neutral_pending_){drive_neutral_=internal_drive_neutral_;drive_neutral_pending_=true;++m_.stop_requests;}
+  }
+  void revokeCamera() {
+    cancelCameraPending();camera_intent_=false;
+    if(!camera_neutral_pending_){camera_neutral_=internal_camera_neutral_;camera_neutral_pending_=true;++m_.stop_requests;}
   }
   void age(uint32_t now) {
-    bool staleDrive=false;
+    bool staleDrive=false,staleCamera=false;
     for(uint8_t i=0;i<count_;) {
       const Frame& f=queue_[i];
-      if(uint32_t(now-f.at)<PendingMs){++i;continue;}
-      staleDrive|=drive(f.kind);
+      const uint32_t useful=f.kind==Kind::CameraLatest?CameraPendingMs:PendingMs;
+      if(uint32_t(now-f.at)<useful){++i;continue;}
+      staleDrive|=drive(f.kind);staleCamera|=f.kind==Kind::CameraLatest;
       finish(f,Outcome::Expired);erase(i);
     }
     if(keep_pending_&&uint32_t(now-keep_.at)>=PendingMs) {
       finish(keep_,Outcome::Expired);keep_pending_=false;staleDrive=true;
     }
-    if(staleDrive||(intent_&&uint32_t(now-last_intent_)>=LeaseMs))revoke();
+    if(staleDrive||(intent_&&uint32_t(now-last_intent_)>=LeaseMs)) {
+      // N122 is the independent manual stream. Preserve historical global
+      // STOP semantics for legacy drive modes and all connection revocation.
+      if(arcade_drive_)revokeDrive();else {revoke();return;}
+    }
+    if(staleCamera||(camera_intent_&&uint32_t(now-last_camera_)>=camera_intent_wire::LeaseMs))revokeCamera();
   }
-  Frame internal_stop_;
-  Frame queue_[Capacity], keep_, stop_;
+  Frame internal_stop_,internal_drive_neutral_,internal_camera_neutral_;
+  Frame queue_[Capacity], keep_, stop_, drive_neutral_, camera_neutral_;
   uint8_t count_=0, notice_head_=0, notice_count_=0;
   bool keep_pending_=false,stop_pending_=false,intent_=false,motion_written_=false;
+  bool drive_neutral_pending_=false,camera_neutral_pending_=false,arcade_drive_=false;
+  bool camera_intent_=false,camera_written_=false;
   int owner_=Nobody;
-  uint32_t generation_=0,last_intent_=0,next_ticket_=0;
+  uint32_t generation_=0,last_intent_=0,last_camera_=0,next_ticket_=0;
   Notice notices_[NoticeCapacity];
   Metrics m_;
 };

@@ -149,9 +149,9 @@ input[type=range] {width:100%;accent-color:var(--accent);}
     <details id="diagDetail"><summary>Viewer counts and memory detail</summary><pre id="diagMore"></pre></details>
   </aside>
   <div class="overlay" id="mouseState">Mouse camera: OFF<small>Fullscreen + click video to enable</small></div>
-  <div id="ori"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 214" role="img" aria-label="Last requested camera heading relative to chassis">
+  <div id="ori"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 214" role="img" aria-label="Last requested camera position or direction, not feedback">
   <rect x="2" y="2" width="276" height="210" rx="18" fill="#0c1721" fill-opacity=".85" stroke="#8aa5b7" stroke-opacity=".45"/>
-  <text x="18" y="21" fill="#aebfca" font-family="sans-serif" font-size="10" font-weight="600" letter-spacing="1">CAMERA TARGET · NOT FEEDBACK</text>
+  <text x="18" y="21" fill="#aebfca" font-family="sans-serif" font-size="10" font-weight="600" letter-spacing="1">CAMERA REQUEST · NOT FEEDBACK</text>
   <g id="robot-outline">
   <path d="M77 50 L93 43 H187 L203 50 V185 H185 L176 180 H104 L95 185 H77Z" fill="#d73550" fill-opacity=".19" stroke="#e9a1a7" stroke-width="2.2" stroke-linejoin="round"/>
   <path d="M78 64 H202" stroke="#e9a1a7" stroke-opacity=".7" stroke-width="1.2"/>
@@ -201,7 +201,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
   </div>
 </details>
 </main>
-<footer><span><strong>CONTROLS</strong><span id="controlsHint">W/S · drive | Hold A/D · turn | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release</span></span><span><strong>LOCAL WEB UI</strong>Camera indicator = last requested target</span></footer>
+<footer><span><strong>CONTROLS</strong><span id="controlsHint">W/S · drive | Hold A/D · turn | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release</span></span><span><strong>LOCAL WEB UI</strong>Camera indicator = requested position or direction, not feedback</span></footer>
 <div id="gpdbg"></div>
 <script>
 "use strict";
@@ -426,6 +426,8 @@ const vidReload = document.getElementById("vidreload");
 if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
 let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true;
+let cameraIntent={pan:0,tilt:0};
+const cameraActive=()=>!!(cameraIntent.pan||cameraIntent.tilt);
 let driveTicket=0,cameraTicket=0;
 let wantsSession=true,retryTimer=null,busy=false;
 const lamp=$("lamp"),sessionBtn=$("sessionBtn");
@@ -518,17 +520,25 @@ function dispatchStatus(data) {
   let m;try{m=JSON.parse(data);}catch(_){return false;}
   const n=Number(m.N),id=Number(m.ticket)>>>0;
   const motion=[1,2,3,4,100,101,102,110,120,121,122].includes(n)||n===0&&pilotIntent;
-  const camera=n===5||n===106;
+  const globalStop=n===100||n===110;
+  const camera=n===5||n===106||n===123;
   const latest=motion?driveTicket:cameraTicket;
   const current=!id||!latest||((id-latest)>>>0)<0x80000000;
+  const cameraCurrent=!id||!cameraTicket||((id-cameraTicket)>>>0)<0x80000000;
   if(m.dispatch==="accepted"){
     if(motion&&current)driveTicket=id;
-    if(camera&&current)cameraTicket=id;
+    if((camera||globalStop)&&cameraCurrent)cameraTicket=id;
     return true;
   }
   if(m.dispatch==="written"||m.dispatch==="superseded")return true;
   if(!current)return true;
   if(camera){
+    // Direction can outlive a rejected renewal. Stop only that stream; on
+    // an unconfirmed neutral, revoke the whole admitted session instead.
+    if(n===123)padNeedsNeutral=true;
+    if(n===123 && m.dispatch!=="cancelled"){
+      if(cameraActive())releaseCamera();else closeUnconfirmedStop();
+    }else if(cameraActive())releaseCamera();
     invalidateTarget();clearCameraInput();toast("Camera command not delivered: "+m.dispatch);
   }else if(motion&&m.dispatch!=="cancelled"){
     // A rejection or expired motion can leave an older target in effect.
@@ -565,18 +575,19 @@ function beginPilot(o) {
 }
 function resetIntent() {
   pilotIntent = false;
+  cameraIntent={pan:0,tilt:0};
   padNeedsNeutral = true;
-  clearKeyboardDrive(); clearCameraInput(); releaseMouse();
+  clearKeyboardDrive(); clearCameraInput(); releaseMouse(); drawTarget();
   motionState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
 }
 function halt(explicit=false) {
-  if (pilotIntent || explicit) sendStop();
+  if (pilotIntent || cameraActive() || explicit) sendStop();
   resetIntent();
 }
 function releaseDrive() {
-  if (pilotIntent) sendStop();
+  if (pilotIntent && !send({N:122,D1:0,D2:0})) closeUnconfirmedStop();
   pilotIntent=false; motionState=null; activeDirection=9;gpCommand=0;renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
@@ -651,16 +662,13 @@ for (const b of document.querySelectorAll(".modes button")) {
   b.onclick = () => { b.blur(); modeClick(Number(b.dataset.m)); };
 }
 
-// ---- Camera targets (firmware #4 owns interpolation and acceleration) ----
+// ---- Manual camera direction (UNO owns speed and interpolation); N5 absolute targets ----
 // Calibrated stock envelope; narrower mechanical limits can be configured in
 // CameraMotion.h. Mirrored slider coordinates match physical direction.
 const panEl=$("pan"), tiltEl=$("tilt");
 let panVal=90, tiltVal=90, panKnown=false, tiltKnown=false;
-const limits={pan:[0,180],tilt:[30,110]}, CAM_RATE=45, CAM_TICK_MS=150;
-// CameraMotion.h needs ~3 degrees of braking distance at its nominal cruise.
-// A one-time target lead after sustained input lets the UNO cruise instead of
-// braking toward every short waypoint. It does NOT increase the servo rate.
-const CAM_BRAKE_LEAD=3, MOUSE_INTENT_MS=180, MOUSE_THRESHOLD=2;
+const limits={pan:[0,180],tilt:[30,110]}, CAM_TICK_MS=150;
+const MOUSE_INTENT_MS=180, MOUSE_THRESHOLD=2;
 const clamp=(axis,val)=>Math.min(limits[axis][1],Math.max(limits[axis][0],Math.round(val)));
 function drawTarget() {
   panEl.value=180-panVal; tiltEl.value=180-tiltVal;
@@ -668,12 +676,28 @@ function drawTarget() {
   $("camera-heading").style.opacity=panKnown?"1":"0.4";
   // Device angles are mirrored in the top-view display; tilt up is positive.
   $("centerbtn").textContent=panKnown&&tiltKnown?"Center · 90°":"Set center · 90°";
-  metricText("panRead",panKnown?(90-panVal)+"°":"—");
-  metricText("tiltRead",tiltKnown?(90-tiltVal)+"°":"—");
+  metricText("panRead",cameraIntent.pan>0?"←":cameraIntent.pan<0?"→":panKnown?(90-panVal)+"°":"—");
+  metricText("tiltRead",cameraIntent.tilt<0?"↑":cameraIntent.tilt>0?"↓":tiltKnown?(90-tiltVal)+"°":"—");
 }
 function invalidateTarget() { panKnown=tiltKnown=false;panVal=tiltVal=90;drawTarget(); }
+function releaseCamera() {
+  if(!cameraActive())return true;
+  const ok=send({N:123,D1:0,D2:0});
+  cameraIntent={pan:0,tilt:0};drawTarget();
+  if(!ok){closeUnconfirmedStop();resetIntent();}
+  return ok;
+}
+function sendCameraIntent(pan,tilt) {
+  if(!pan&&!tilt)return releaseCamera();
+  if(!canPilot())return false;
+  // Only sign is transmitted. The UNO owns all speed, braking and limits.
+  // Renew one compact two-axis frame on each normal 150 ms camera tick.
+  if(!send({N:123,D1:pan,D2:tilt})){halt(true);return false;}
+  cameraIntent={pan,tilt};panKnown=tiltKnown=false;drawTarget();return true;
+}
 function setServo(axis,val) {
   if(!Number.isFinite(val) || !canPilot()) {drawTarget();return false;}
+  if(!releaseCamera())return false;
   val=clamp(axis,val);
   if(axis==="pan"?panKnown && val===panVal:tiltKnown && val===tiltVal){drawTarget();return true;}
   if(!send({H:"t",N:5,D1:axis==="pan"?1:2,D2:val})){drawTarget();return false;}
@@ -682,7 +706,7 @@ function setServo(axis,val) {
 }
 function centerCamera() {
   if(!canPilot()) return;
-  releaseDrive(); clearKeyboardDrive(); clearCameraInput();
+  releaseDrive(); releaseCamera(); clearKeyboardDrive(); clearCameraInput();
   // No old stick/keyboard/mouse intent may overwrite Center on the next tick.
   padNeedsNeutral=true;
   if(send({H:"t",N:5,D1:3,D2:90})){panVal=tiltVal=90;panKnown=tiltKnown=true;drawTarget();}
@@ -698,28 +722,22 @@ tiltEl.oninput=e=>touchTarget("tilt",e);
 let profile="keyboard", mouseEnabled=false, pointerRequested=false;
 // Each device writes only its own state; the chosen profile reads an input
 // snapshot before the existing command/update path. No second motion model.
-const emptyMouseAxis=()=>({dir:0,until:0,residual:0,eventAt:-Infinity,revision:0,consumed:0});
-const emptyPadLook=()=>({pan:0,tilt:0,sampledAt:-Infinity,consumedAt:-Infinity});
+const emptyMouseAxis=()=>({dir:0,until:0,residual:0,eventAt:-Infinity});
+const emptyPadLook=()=>({pan:0,tilt:0,sampledAt:-Infinity});
 const inputSources={
   keyboard:{driveKeys:new Set(),lookKeys:new Set(),turn:{sign:0,since:0,lastUpdate:-Infinity,settled:true}},
   mouse:{pan:emptyMouseAxis(),tilt:emptyMouseAxis()},
   touch:{pan:null,tilt:null},
   gamepad:emptyPadLook()
 };
-const camCarry={pan:0,tilt:0}, camLast={pan:0,tilt:0};
-const camStarted={pan:false,tilt:false}, camLeadUsed={pan:false,tilt:false};
-function resetCameraAxis(axis,dir=0) {
-  camCarry[axis]=0;camLast[axis]=dir;camStarted[axis]=camLeadUsed[axis]=false;
-}
 function clearPadCamera(){
   const look=inputSources.gamepad;
-  look.pan=look.tilt=0;look.sampledAt=look.consumedAt=-Infinity;
+  look.pan=look.tilt=0;look.sampledAt=-Infinity;
 }
 function clearCameraInput() {
   inputSources.keyboard.lookKeys.clear();inputSources.touch.pan=inputSources.touch.tilt=null;
   inputSources.mouse.pan=emptyMouseAxis();inputSources.mouse.tilt=emptyMouseAxis();
   clearPadCamera();
-  resetCameraAxis("pan");resetCameraAxis("tilt");
 }
 const isFullscreen=()=>!!document.fullscreenElement;
 const locked=()=>mouseEnabled && profile==="keyboard" && isFullscreen() && document.pointerLockElement===feed;
@@ -772,7 +790,7 @@ function recordMouseDelta(axis,delta,now) {
     m.dir=Math.sign(m.residual);m.residual=0;
   } else if(now>=m.until || Math.sign(delta)!==m.dir) return;
   // A small same-direction event also renews an already established intent.
-  m.until=now+MOUSE_INTENT_MS;m.revision++;
+  m.until=now+MOUSE_INTENT_MS;
 }
 feed.addEventListener("mousemove",e=>{
   if(!locked() || !canPilot())return;
@@ -793,53 +811,31 @@ function selectProfile(next, initial=false) {
   renderMouse();
 }
 for(const b of document.querySelectorAll("button[data-profile]")) b.onclick=()=>selectProfile(b.dataset.profile);
-function stepCamera(axis,dir,freshIntent) {
-  if(!dir){resetCameraAxis(axis);return;}
-  if(camLast[axis]!==dir)resetCameraAxis(axis,dir);
-  // Exact nominal target increment averaged over ticks; no delayed catch-up.
-  if(axis==="pan"?!panKnown:!tiltKnown)return; // establish a target with Center or the touch slider first
-  const amount=camCarry[axis]+dir*CAM_RATE*CAM_TICK_MS/1000;
-  const step=Math.trunc(amount);camCarry[axis]=amount-step;
-  const value=axis==="pan"?panVal:tiltVal;
-  // The planner brakes at each absolute goal. Only sustained direction with
-  // renewed input gets one small braking margin, never a repeated rate boost.
-  // A single short flick keeps its existing bounded target; loss/reversal
-  // clears the directional bookkeeping. The firmware limits actual velocity.
-  const lead=camStarted[axis] && freshIntent && !camLeadUsed[axis]?dir*CAM_BRAKE_LEAD:0;
-  if(setServo(axis,value+step+lead)) {
-    camStarted[axis]=true;
-    if(lead)camLeadUsed[axis]=true;
-  } else camCarry[axis]=0;
-}
 function readCameraSnapshot(now) {
   if(profile==="touch"){
     const targets={...inputSources.touch};
     inputSources.touch.pan=inputSources.touch.tilt=null;
     return {targets}; // consume pending latest absolute touch angles once
   }
-  let pan=0,tilt=0,panFresh=false,tiltFresh=false;
+  let pan=0,tilt=0;
   if(profile==="keyboard" && locked()){
     const look=readKeyboardSnapshot().look;
-    pan=look.pan;tilt=look.tilt;panFresh=!!pan;tiltFresh=!!tilt;
+    pan=look.pan;tilt=look.tilt;
     const {pan:mp,tilt:mt}=inputSources.mouse;
     // Arrow keys override mouse intent on the same axis only. Independently
     // collected mouse deltas are consumed here, never by the drive mapper.
-    if(!pan && now<mp.until){pan=mp.dir;panFresh=mp.revision!==mp.consumed;}
-    if(!tilt && now<mt.until){tilt=mt.dir;tiltFresh=mt.revision!==mt.consumed;}
-    mp.consumed=mp.revision;mt.consumed=mt.revision;
+    if(!pan && now<mp.until)pan=mp.dir;
+    if(!tilt && now<mt.until)tilt=mt.dir;
   } else if(profile==="gamepad" && !padNeedsNeutral) {
     const look=inputSources.gamepad;
     if(now-look.sampledAt<300){
       pan=look.pan;tilt=look.tilt;
-      const fresh=look.sampledAt!==look.consumedAt;
-      panFresh=!!pan && fresh;tiltFresh=!!tilt && fresh;
-      look.consumedAt=look.sampledAt;
     }
   }
-  return {pan,tilt,panFresh,tiltFresh};
+  return {pan,tilt};
 }
 function cameraTick() {
-  if(!canPilot()){clearCameraInput();return;}
+  if(!canPilot()){if(cameraActive())halt();else clearCameraInput();return;}
   const sample=readCameraSnapshot(performance.now());
   if(sample.targets){
     for(const axis of ["pan","tilt"]){
@@ -847,7 +843,7 @@ function cameraTick() {
     }
     return;
   }
-  stepCamera("pan",sample.pan,sample.panFresh);stepCamera("tilt",sample.tilt,sample.tiltFresh);
+  sendCameraIntent(sample.pan,sample.tilt);
 }
 setInterval(cameraTick,CAM_TICK_MS);
 
@@ -961,7 +957,14 @@ addEventListener("keyup",e=>{
   const k=codeOf(e),dir=drivemap[k];
   const {driveKeys,lookKeys}=inputSources.keyboard;
   if(dir && driveKeys.has(dir)){e.preventDefault();driveKeys.delete(dir);updateKeyboardMotion();}
-  if(arrows.has(k))lookKeys.delete(k);
+  if(arrows.has(k)){
+    lookKeys.delete(k);
+    // All-axis neutral is a release edge, not another periodic direction.
+    if(cameraActive() && locked()){
+      const sample=readCameraSnapshot(performance.now());
+      if(!sample.pan&&!sample.tilt)releaseCamera();
+    }
+  }
 });
 // ---- LED swatches (N8), brightness (N105), snapshot ----
 for (const b of document.querySelectorAll(".sw button")) {
@@ -1146,7 +1149,7 @@ function gpPoll() {
   gpLamp.textContent=profile==="gamepad"?(padNeedsNeutral?"PAD: release controls":"PAD UP"):"PAD READY";
   gpLamp.className="ok";
   if(profile!=="gamepad" || !canPilot()){
-    if(profile==="gamepad" && pilotIntent)halt();
+    if(profile==="gamepad" && (pilotIntent||cameraActive()))halt();
     padNeedsNeutral=true;clearPadCamera();requestAnimationFrame(gpPoll);return;
   }
   if(padNeedsNeutral){
@@ -1167,6 +1170,7 @@ function gpPoll() {
   sendMotion(...driveDemand(move),true,assist);
   const look=stickLook(gp.axes[2],gp.axes[3]);
   Object.assign(inputSources.gamepad,look,{sampledAt:performance.now()});
+  if(!look.pan&&!look.tilt&&cameraActive())releaseCamera();
   requestAnimationFrame(gpPoll);
 }
 selectProfile(typeof matchMedia==="function"&&matchMedia("(pointer:coarse)").matches?"touch":"keyboard",true);

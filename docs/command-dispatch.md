@@ -1,7 +1,7 @@
 # ESP32 UART command dispatcher
 
 The UART still uses the existing JSON frame format, existing supported
-command IDs plus [N122 body demand](manual-motion-intent.md) and 9600 baud, 8N1. That is at most 960 bytes/s of wire
+command IDs plus [N122 body demand](manual-motion-intent.md), [N123 camera direction](../CAMERA_MOTION.md#manual-camera-arcade-intent-61) and 9600 baud, 8N1. That is at most 960 bytes/s of wire
 payload, before device scheduling. A 49-byte both-track command takes
 roughly 51 ms on the wire, and two 31-byte camera requests at 10 Hz would
 consume 620 bytes/s alone. Motion, camera, light and read-only polling
@@ -17,10 +17,12 @@ the WebSocket at admission is retained on deferred outcome notices so
 a notice for an old connection cannot be relabelled for its replacement.
 
 - The ordinary queue contains at most eight frames of up to 95 bytes.
-  There is one separate replaceable keepalive and one separate STOP slot.
-  STOP, neutral N102/N120/N122, and explicit N110 clear/programming cannot be
-  refused because the ordinary queue is full. Existing N100/neutral
-  normalization is preserved; N110 retains its original frame and reply.
+  There is one separate replaceable keepalive, one global STOP slot, and
+  two separate latest neutral slots (N122 drive-only, N123 camera-only).
+  Global STOP, neutral N102/N120/N122/N123, and explicit N110 clear/programming
+  cannot be refused because the ordinary queue is full. Legacy N102/N120
+  neutral retains N100 normalization; N122/N123 canonicalize independently.
+  N110 retains its original frame and reply.
 - A STOP is a barrier: cancel all earlier ordinary requests and pending
   renewals, clear motion intent, and hand off the STOP first. A **new**
   explicit request accepted after a barrier is ordered after it. An
@@ -30,24 +32,29 @@ a notice for an old connection cannot be relabelled for its replacement.
 - N120/N102/N122 absolute manual targets replace older pending absolute
   drive targets unless separated by a legacy discrete motion command.
   N122 stores its signed body demand unmodified; only the UNO mixes it.
-  N5 absolute camera targets replace earlier compatible targets, including
+  N123 two-axis directional requests supersede earlier camera work; N5/N106
+  replaces pending direction and releases its local directional lease on
+  handoff. N5 absolute camera targets replace earlier compatible targets, including
   both-axis targets; relative N106 steps and a both-axis request before
   a single-axis request are ordering barriers. Discrete legacy commands
   and RGB operations preserve order within their own domains. Identical
   read-only query frames may coalesce; differently tagged queries do not.
-- Priority is STOP, changed drive target, renewal of an already handed-off
-  motion, other actuators, then read-only queries. A waiting renewal cannot
+- Priority is global STOP, domain neutral barriers, changed drive target,
+  renewal of an already handed-off motion, other actuators, then read-only
+  queries. Domain neutral cancels only earlier work in its own stream. A waiting renewal cannot
   keep an older drive target in effect while a newer target is pending.
   Sending a new motion frame itself arms the UNO's lease, so a redundant
   pending renewal is accounted as superseded. No renewal can start motion.
 - Ordinary pending work expires after 500 ms, independently of other
   admission activity; an aged drive/renewal cancels intent and schedules
-  STOP. The existing ESP32 motion-intent lease is 1600 ms. Ordinary queries,
-  LEDs and camera requests cannot renew it. The UNO has its own independent
-  lease; actual stopping latency is not measured by this implementation.
+  STOP (drive-only neutral for N122, classic global STOP for legacy modes).
+  The ESP32 drive lease remains 1600 ms. N123 pending work expires after
+  300 ms and its independent intent lease after 500 ms; camera expiry schedules
+  camera-only neutral. Neither stream nor ordinary traffic renews the other.
+  The UNO has independent fallback leases; actual stopping latency is not measured.
 - A dedicated UART-only FreeRTOS writer task (5 ms nominal tick, 4096-byte
   task stack) owns all writes. It uses complete-frame capacity checks and
-  paces ordinary handoffs by byte time; space for the usual N100 STOP frame
+  paces ordinary handoffs by byte time; space for the largest canonical neutral frame
   is reserved. The state lock covers only bounded memory/state operations
   and the capacity-checked UART handoff, not socket writes, allocation or
   logging. The network worker/liveness refactor remains #33. No hardware
@@ -55,8 +62,8 @@ a notice for an old connection cannot be relabelled for its replacement.
 
 `command_dispatch.h` is the scheduler policy and uses opaque bounded bytes
 and a classified command. The existing cJSON parser and UART adapter in
-`serial_mux.cpp` supply that representation, including the internal STOP
-frame. This is the boundary for a future codec/baud change; neither is
+`serial_mux.cpp` supply that representation, including internal global STOP and domain neutral
+frames. This is the boundary for a future codec/baud change; neither is
 changed here. Validation remains limited to supported IDs and relevant
 existing selector/range checks, not a new strict JSON schema (#1).
 
@@ -88,8 +95,8 @@ Counters are per boot. For accepted requests their conservation relation
 `accepted = written + superseded + cancelled + expired + pending`
 
 `written` means handed to the UART API, not an execution acknowledgement.
-`pending` counts accepted ordinary, renewal and STOP frames that are not
-yet accounted. Internal (boot/expiry/close) STOPs have separate
+`pending` counts accepted ordinary, renewal, STOP and domain neutral frames
+that are not yet accounted. Internal (boot/expiry/close) STOPs have separate
 `stop_requests` / `stop_written` counts; `stop_pending` also covers those.
 `high_water`, `writer_waits` (includes ordinary pacing), rejection counters,
 `last_written_ticket` and `notices_dropped` (local notice-ring overflow)

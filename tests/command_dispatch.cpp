@@ -10,6 +10,11 @@ static Frame frame(Kind k,uint8_t n,const char* data) {
   return f;
 }
 static Frame stop() { return frame(Kind::Stop,100,"{\"N\":100}"); }
+static Frame driveNeutral() {return frame(Kind::DriveNeutral,122,"{\"N\":122,\"D1\":0,\"D2\":0}");}
+static Frame cameraNeutral() {return frame(Kind::CameraNeutral,123,"{\"N\":123,\"D1\":0,\"D2\":0}");}
+static Frame lookA() {return frame(Kind::CameraLatest,123,"{\"N\":123,\"D1\":-1,\"D2\":1}");}
+static Frame lookB() {return frame(Kind::CameraLatest,123,"{\"N\":123,\"D1\":1,\"D2\":0}");}
+static Frame bodyDrive() {return frame(Kind::DriveLatest,122,"{\"N\":122,\"D1\":500,\"D2\":0}");}
 static Frame moveA() { return frame(Kind::DriveLatest,120,"{\"N\":120,\"D1\":100,\"D2\":1,\"D3\":100,\"D4\":1}"); }
 static Frame moveB() { return frame(Kind::DriveLatest,120,"{\"N\":120,\"D1\":90,\"D2\":1,\"D3\":90,\"D4\":1}"); }
 static Frame keep() { return frame(Kind::Keepalive,121,"{\"N\":121}"); }
@@ -22,7 +27,7 @@ static Frame light() { return frame(Kind::Light,8,"{\"N\":8,\"D1\":0,\"D2\":20,\
 static void balanced(const State& s) {
   const auto m=s.metrics();
   assert(m.accepted == m.written+m.superseded+m.cancelled+m.expired+m.pending);
-  assert(m.pending<=Capacity+2 && m.high_water<=Capacity+2);
+  assert(m.pending<=Capacity+4 && m.high_water<=Capacity+4);
 }
 struct Writer {
   std::vector<Frame> sent;
@@ -47,7 +52,7 @@ static void boot(State& s,Writer& w,uint32_t now=0) {
   assert(w.sent.size()==1&&w.sent[0].kind==Kind::Stop&&w.priority[0]);
 }
 static void normal_targets() {
-  State s(stop());Writer w;boot(s,w);
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
   const auto a=s.submit(moveA(),4,1);
   const auto b=s.submit(moveB(),4,10);
   assert(a.accepted()&&b.accepted()&&a.ticket!=b.ticket&&b.replaced==1);
@@ -74,7 +79,7 @@ static void normal_targets() {
   assert(w.sent.back().kind==Kind::DriveLatest&&s.metrics().pending==0);
 }
 static void normal_neutral_and_session_close() {
-  State s(stop());Writer w;boot(s,w);
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
   submit(s,moveA(),1);pump(s,w,2);
   // Normal mixed discrete requests can fill the bounded ordinary inbox,
   // but neutral and STOP must still be admitted ahead of them.
@@ -106,7 +111,7 @@ static void normal_neutral_and_session_close() {
   balanced(s);
 }
 static void ordinary_timing() {
-  State s(stop());Writer w;
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;
   const uint32_t start=UINT32_MAX-400;
   boot(s,w,start);
   submit(s,moveA(),start+1);pump(s,w,start+2);
@@ -124,7 +129,7 @@ static void ordinary_timing() {
   balanced(s);
 }
 static void mixed_workload() {
-  State s(stop());Writer w;w.pace=true;boot(s,w);
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;w.pace=true;boot(s,w);
   // A normal mixed workload (two camera axes, changing manual target,
   // periodic range reads and keepalive) at intervals chosen faster than
   // the byte budget. Queue remains bounded and every admission accounted.
@@ -150,7 +155,7 @@ static void mixed_workload() {
   balanced(s);
 }
 static void heading_hint_is_a_target_not_a_mode() {
-  State s(stop());Writer w;boot(s,w);
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
   const auto assisted=frame(Kind::DriveLatest,120,"{\"N\":120,\"D1\":100,\"D2\":1,\"D3\":100,\"D4\":1,\"G\":1}");
   submit(s,assisted,1);pump(s,w,2);
   assert(!strcmp(w.sent.back().bytes,assisted.bytes));
@@ -164,7 +169,7 @@ static void heading_hint_is_a_target_not_a_mode() {
   balanced(s);
 }
 static void body_intent_is_latest_target() {
-  State s(stop());Writer w;boot(s,w);
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
   const auto body=frame(Kind::DriveLatest,122,"{\"N\":122,\"D1\":500,\"D2\":0,\"G\":1}");
   const auto turn=frame(Kind::DriveLatest,122,"{\"N\":122,\"D1\":500,\"D2\":50}");
   submit(s,moveA(),1);
@@ -173,13 +178,56 @@ static void body_intent_is_latest_target() {
   submit(s,keep(),4);
   pump(s,w,5);assert(!strcmp(w.sent.back().bytes,turn.bytes));
   assert(s.metrics().pending==0);
-  // The wire adapter normalizes a quantized neutral N122 to canonical STOP
-  // with opcode 122 for its status. It cancels earlier pending movement.
+  // The wire adapter preserves a canonical N122 neutral in the drive-only
+  // priority lane. It cancels earlier pending motor input, not camera input.
   submit(s,body,6);
-  submit(s,frame(Kind::Stop,122,"{\"N\":100}"),7);
+  submit(s,driveNeutral(),7);
   pump(s,w,8);
-  assert(w.sent.back().opcode==122&&w.sent.back().kind==Kind::Stop&&w.priority.back());
+  assert(w.sent.back().opcode==122&&w.sent.back().kind==Kind::DriveNeutral&&w.priority.back());
   assert(!s.metrics().intent&&!s.metrics().pending);
   balanced(s);
 }
-int main() { normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); body_intent_is_latest_target(); }
+static void camera_and_drive_domains() {
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
+  submit(s,bodyDrive(),1);submit(s,lookA(),2);
+  assert(s.submit(lookB(),4,3).replaced==1);
+  pump(s,w,4);pump(s,w,5);
+  assert(w.sent.back().kind==Kind::CameraLatest && s.metrics().camera_written && s.metrics().motion_written);
+  submit(s,lookA(),6);submit(s,driveNeutral(),7);pump(s,w,8);
+  assert(w.sent.back().kind==Kind::DriveNeutral && w.priority.back() && s.metrics().camera_intent);
+  pump(s,w,9);assert(w.sent.back().kind==Kind::CameraLatest);
+  submit(s,bodyDrive(),10);pump(s,w,11);submit(s,cameraNeutral(),12);pump(s,w,13);
+  assert(w.sent.back().kind==Kind::CameraNeutral && w.priority.back() && s.metrics().intent);
+  submit(s,keep(),14);pump(s,w,15);assert(w.sent.back().kind==Kind::Keepalive);
+  // Latest direction replaces an earlier waypoint, whereas explicit position
+  // replaces pending direction and retains the N5 ordering contract.
+  submit(s,pan(),16);assert(s.submit(lookB(),4,17).replaced==1);
+  assert(s.submit(both(),4,18).replaced==1);pump(s,w,19);
+  assert(w.sent.back().kind==Kind::Both && !s.metrics().camera_intent);
+  submit(s,lookA(),20);pump(s,w,21);
+  submit(s,driveNeutral(),22);submit(s,cameraNeutral(),23);submit(s,stop(),24);pump(s,w,25);
+  assert(w.sent.back().kind==Kind::Stop && s.metrics().pending==0 && !s.metrics().camera_written && !s.metrics().motion_written);
+  // Reserved neutral lanes remain admissible with the ordinary inbox full.
+  for(uint8_t i=0;i<Capacity;++i)submit(s,light(),26+i);
+  submit(s,driveNeutral(),40);submit(s,cameraNeutral(),41);pump(s,w,42);
+  assert(w.sent.back().kind==Kind::DriveNeutral && w.priority.back());
+  pump(s,w,43);assert(w.sent.back().kind==Kind::CameraNeutral && w.priority.back());
+  assert(s.metrics().pending==Capacity);
+  submit(s,stop(),44);pump(s,w,45);
+  // Camera-only owner disconnect still revokes the whole session.
+  submit(s,lookA(),46);pump(s,w,47);s.close(4);pump(s,w,48);
+  assert(w.sent.back().kind==Kind::Stop && !s.metrics().camera_intent);
+}
+static void camera_lease_independence() {
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
+  submit(s,bodyDrive(),1);pump(s,w,2);submit(s,lookA(),100);pump(s,w,101);
+  pump(s,w,100+camera_intent_wire::LeaseMs);
+  assert(w.sent.back().kind==Kind::CameraNeutral && s.metrics().intent && !s.metrics().camera_intent);
+  submit(s,lookB(),1500);pump(s,w,1501);
+  pump(s,w,1+LeaseMs);assert(w.sent.back().kind==Kind::DriveNeutral && s.metrics().camera_intent);
+  submit(s,lookA(),1650);pump(s,w,1651);assert(w.sent.back().kind==Kind::CameraLatest);
+  // Normal release leaves no queued directional command after its barrier.
+  submit(s,lookB(),1660);submit(s,cameraNeutral(),1661);pump(s,w,1662);
+  assert(w.sent.back().kind==Kind::CameraNeutral && !s.metrics().pending);
+}
+int main() { camera_and_drive_domains(); camera_lease_independence(); normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); body_intent_is_latest_target(); }

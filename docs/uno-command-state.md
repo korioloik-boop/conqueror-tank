@@ -11,9 +11,10 @@ retained.
 | --- | --- |
 | N1, N2, N3, N4, N102, N120, N122 | Select/modify manual motion. A timed N2 finishes at its own deadline; neutral/stop inputs retain their original motor-stop behavior. |
 | N101 and local mode button | Explicitly select a pre-existing operating mode. No new autonomous behavior is added. |
-| N100, N110 | Explicit clear-all: stop the motor outputs, clear the motion lease and custom RGB request, and enter standby/programming respectively. Existing camera hold/target behavior is retained. |
+| N100, N110 | Explicit clear-all: stop the motor outputs, clear the motion lease and custom RGB request, and enter standby/programming respectively. Stop and hold directional camera mode; existing absolute target behavior is retained. |
 | N121 | Renew an already active, unexpired remote-motion lease; never starts motion. |
-| N5, N106 | Set/nudge the existing independent camera targets, not the drive mode or lease. |
+| N5, N106 | Set/nudge the independent camera targets, replacing directional mode, not the drive mode or lease. |
+| N123 | Renewable two-axis manual direction, bounded local rate and separate 600 ms lease. Both zero cancels directional mode and brakes to hold without changing drive. |
 | N7 | Timed custom RGB request; at completion, release the override and acknowledge the original H tag exactly once. T=0 remains an indefinite request without a completion acknowledgement. |
 | N8 | Persistent custom RGB request until replaced by N7/N8 or explicitly cleared. Immediate acknowledgement as before. |
 | N105 | Adjust requested LED brightness only. |

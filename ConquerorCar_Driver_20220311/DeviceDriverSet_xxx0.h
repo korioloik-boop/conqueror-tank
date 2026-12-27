@@ -153,6 +153,8 @@ public:
   void DeviceDriverSet_Servo_control(int16_t Position_angle);
   void DeviceDriverSet_Servo_controls(uint8_t Servo, int16_t Position_angle);
   void DeviceDriverSet_Servo_nudge(uint8_t command);
+  void DeviceDriverSet_Servo_manual(int8_t pan, int8_t tilt);
+  void DeviceDriverSet_Servo_stopDirectional();
   void DeviceDriverSet_Servo_Update();
 
 private:

@@ -182,7 +182,7 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await ws.send_str('{"N":121}')
         await until(lambda:'{"N":121}' in self.commands)
         await ws.send_str('{"N":122,"D1":1,"D2":-1}')
-        await until(lambda:p.STOP in self.commands)
+        await until(lambda:p.DRIVE_NEUTRAL in self.commands)
         after=len(self.commands)
         # A new explicit demand can drive again; release closes that lease.
         turn='{"N":122,"D1":500,"D2":50}'
@@ -190,6 +190,32 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda:turn in self.commands[after:])
         await ws.close()
         await until(lambda:p.STOP in self.commands[after:])
+
+    async def test_camera_direction_and_drive_neutral_are_independent(self):
+        ws=await self.peer(self.A,deck=True)
+        body='{"N":122,"D1":500,"D2":0}'
+        look='{"N":123,"D1":-1,"D2":1}'
+        await ws.send_str(body);await until(lambda:body in self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands)
+        await ws.send_str(p.DRIVE_NEUTRAL);await until(lambda:p.DRIVE_NEUTRAL in self.commands)
+        after=len(self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands[after:])
+        self.assertNotIn(p.STOP,self.commands)
+        await ws.send_str(body);await until(lambda:body in self.commands[after:])
+        await ws.send_str(p.CAMERA_NEUTRAL);await until(lambda:p.CAMERA_NEUTRAL in self.commands)
+        await ws.send_str('{"N":121}');await until(lambda:'{"N":121}' in self.commands)
+        self.assertNotIn(p.STOP,self.commands)
+        # Ordinary release/no next camera sample cannot keep the mount moving;
+        # the drive permission remains separate until the operator releases it.
+        after=len(self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands[after:])
+        await until(lambda:p.CAMERA_NEUTRAL in self.commands[after:],1.2)
+        self.assertNotIn(p.STOP,self.commands)
+        await ws.send_str(p.DRIVE_NEUTRAL)
+        await until(lambda:p.DRIVE_NEUTRAL in self.commands[after:])
+        after=len(self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands[after:])
+        await ws.close();await until(lambda:p.STOP in self.commands[after:])
 
     async def test_read_only_request_does_not_claim_session(self):
         async with await self.request("video-diag",self.A) as r:self.assertEqual(r.status,409)

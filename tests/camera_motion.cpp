@@ -1,4 +1,5 @@
 #include "../ConquerorCar_Driver_20220311/CameraMotion.h"
+#include "../esp32-cam-sta/camera_intent_wire.h"
 #include <assert.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -31,8 +32,8 @@ static void settle(PanTilt& m, uint32_t& now) {
         now += PeriodMs;
         tick(m, now);
     }
-    assert(m.pan.position == m.pan.target*Scale && m.pan.velocity == 0);
-    assert(m.tilt.position == m.tilt.target*Scale && m.tilt.velocity == 0);
+    assert(m.pan.position == m.pan.goal && m.pan.velocity == 0);
+    assert(m.tilt.position == m.tilt.goal && m.tilt.velocity == 0);
 }
 
 struct CadenceStats {
@@ -69,7 +70,61 @@ static CadenceStats replayBrowserTargets(bool lead, int tiltPhase, bool varied) 
     return stats;
 }
 
+static void directional_intent() {
+    using camera_intent_wire::Kind;
+    static_assert(IntentTtlMs>camera_intent_wire::LeaseMs,"UNO independent fallback lease");
+    for(int p=-1;p<=1;++p)for(int t=-1;t<=1;++t) {
+        assert(validIntent(p,t));
+        assert(camera_intent_wire::classify(true,p,t)==(p||t?Kind::Direction:Kind::Neutral));
+    }
+    PanTilt m;uint32_t now=0;m.begin(90,now);
+    // Ordinary 150 ms renewals remain a single destination per axis. The
+    // planner reaches 45 deg/s without waypoint braking on either axis.
+    m.manual(-1,-1,now);
+    int16_t p=0,t=0;
+    for(unsigned i=1;i<=55;++i){
+        now+=PeriodMs;if(i%7==0)m.manual(-1,-1,now);tick(m,now);
+        if(i==10){p=m.pan.position;t=m.tilt.position;}
+        if(i>=10){assert(m.pan.velocity==-Speed && m.tilt.velocity==-Speed);}
+    }
+    assert(p-m.pan.position==45*Speed && t-m.tilt.position==45*Speed);
+    // Release just one axis while continuing the other. Neutral is the exact
+    // braking destination, not a rounded jump or an old position command.
+    const int16_t tiltAtRelease=m.tilt.position;
+    m.manual(-1,0,now);
+    for(int i=0;i<8;++i){now+=PeriodMs;tick(m,now);assert(m.pan.velocity==-Speed);}
+    assert(m.tilt.velocity==0 && m.tilt.position==tiltAtRelease-Axis::stoppingDistance(Speed-Accel));
+    const int16_t panAtRelease=m.pan.position;
+    m.manual(0,0,now);assert(!m.directional);settle(m,now);
+    assert(m.pan.position==panAtRelease-Axis::stoppingDistance(Speed-Accel));
+    const int16_t hold=m.pan.position;m.manual(0,0,now);settle(m,now);assert(m.pan.position==hold);
+    // Both calibrated limits remain authoritative under sustained direction.
+    m.begin(90,now);m.manual(1,1,now);
+    for(int i=0;i<160;++i){now+=PeriodMs;if(i%7==0)m.manual(1,1,now);tick(m,now);}
+    assert(m.pan.position==PanMax*Scale && m.tilt.position==TiltMax*Scale);
+    m.manual(-1,-1,now);
+    for(int i=0;i<10;++i){now+=PeriodMs;tick(m,now);}
+    assert(m.pan.velocity==-Speed && m.tilt.velocity==-Speed);
+    m.manual(1,1,now); // normal reversal retains acceleration limit
+    for(int i=0;i<8;++i){now+=PeriodMs;tick(m,now);}
+    m.set(3,90);assert(!m.directional);settle(m,now);
+    assert(m.pan.position==90*Scale && m.tilt.position==90*Scale);
+    // A normal held sample ends if the next renewal does not arrive. Wrap
+    // arithmetic is the same as the existing 20 ms planner clock.
+    now=UINT32_MAX-200;m.begin(90,now);m.manual(-1,-1,now);
+    for(unsigned i=0;i<IntentTtlMs/PeriodMs;++i){now+=PeriodMs;tick(m,now);}
+    assert(!m.directional);settle(m,now);
+    assert(m.pan.position>PanMin*Scale && m.tilt.position>TiltMin*Scale);
+    const int16_t expired=m.pan.position;settle(m,now);assert(m.pan.position==expired);
+    // Global STOP uses the same directional hold; a later explicit N5 is
+    // still valid, and a delayed neutral after it does not cancel position mode.
+    m.manual(1,1,now);for(int i=0;i<10;++i){now+=PeriodMs;tick(m,now);}
+    m.stopDirectional();settle(m,now);m.set(1,100);m.manual(0,0,now);settle(m,now);
+    assert(m.pan.position==100*Scale);
+}
+
 int main() {
+    directional_intent();
     // Regular repeated small goals made the planner repeatedly brake below
     // nominal cruise, even with perfectly regular 20 ms updates. A one-time
     // margin solves that specific waypoint effect, with unchanged max speed,

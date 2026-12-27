@@ -107,6 +107,25 @@ int main(int argc, char **argv) {
     check("pan progress remains below nominal 45 degree/s ceiling",
           pan.width > cruising + 20 && pan.width < cruising + 430 &&
           near(tilt,1472));
+    // Ordinary manual two-axis direction is received by the actual AVR
+    // parser. The encoder-free servo indication is PWM only, not a measured angle.
+    send("{\"N\":5,\"D1\":3,\"D2\":90}");run_ms(4300);
+    check("absolute Center before directional input",near(pan,1472) && near(tilt,1472));
+    for(int i=0;i<4;++i){send("{\"N\":123,\"D1\":-1,\"D2\":-1}");run_ms(25);}
+    check("N123 moves both channels at bounded local rate",pan.width<1435 && tilt.width<1435);
+    unsigned movingPan=pan.width,movingTilt=tilt.width;
+    send("{\"N\":122,\"D1\":0,\"D2\":0}");
+    send("{\"N\":123,\"D1\":-1,\"D2\":-1}");
+    check("ordinary drive neutral does not stop camera direction",pan.width+10<movingPan && tilt.width+10<movingTilt);
+    send("{\"N\":123,\"D1\":0,\"D2\":0}");run_ms(250);
+    unsigned holdPan=pan.width,holdTilt=tilt.width;run_ms(350);
+    check("N123 neutral brakes and holds both channels",near(pan,holdPan) && near(tilt,holdTilt) &&
+          pan.width>544+35 && tilt.width>853+35);
+    send("{\"N\":123,\"D1\":1,\"D2\":1}");run_ms(200);
+    send("{\"N\":100}");run_ms(250);holdPan=pan.width;holdTilt=tilt.width;run_ms(300);
+    check("global STOP cancels directional camera",near(pan,holdPan) && near(tilt,holdTilt));
+    send("{\"N\":5,\"D1\":3,\"D2\":90}");run_ms(4000);
+    check("absolute Center still works after directional release",near(pan,1472) && near(tilt,1472));
     avr_terminate(a);
     return 0;
 }

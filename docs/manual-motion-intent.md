@@ -57,8 +57,10 @@ the flag is eligible only with D2=0 and nonzero forward demand.
 
 Ordinary neutral includes the tiny quantized vectors whose two absolute
 components are at most 1; these round to zero PWM. All adapters classify
-them as STOP, rather than reserving a queue slot or arming motion for
-zero output. Invalid N122 data are not an accepted new target; direct
+them as drive-only priority neutral (canonical N122(0,0) on #61), rather
+than reserving an ordinary queue slot or arming motion for zero output.
+Global N100 remains explicit STOP; see the independent camera stream in
+[CAMERA_MOTION.md](../CAMERA_MOTION.md). Invalid N122 data are not an accepted new target; direct
 UNO input clears its movement request if required integer fields or
 bounds are invalid. The same optional G field never authorizes a
 movement on its own.
@@ -66,8 +68,8 @@ movement on its own.
 | Layer | Responsibility |
 | --- | --- |
 | Browser | One sampled operator snapshot → signed body demand. Gamepad uses radial 0.35 dead zone / strength; touch uses discrete directions; keyboard uses held-key virtual steering (#59) with the same cap and full-deflection convention. No track mixing or motor-output ramp. |
-| Host proxy | Same admitted operator, validates N122 shape/range for pilot permission, forwards demand; normalizes neutral to STOP and renews/clears the existing lease. |
-| ESP32 | Bounded admission, opaque frame with latest-drive classification, canonical neutral STOP, existing generation/queue/lease/STOP ordering. No mixing. |
+| Host proxy | Same admitted operator, validates N122 shape/range for pilot permission, forwards demand; normalizes neutral to drive-only N122(0,0) and renews/clears the drive lease. |
+| ESP32 | Bounded admission, opaque frame with latest-drive classification, canonical drive-only neutral; existing generation, ordinary queue and global STOP ordering. No mixing. |
 | UNO | Decode signed body demand, calculate one bounded signed track pair, pass both through existing manual ramp and optional straight heading assist; the stock driver consumes the two ramped targets. |
 
 The old raw N120 two-track command, G behavior, CLI and legacy commands
@@ -139,7 +141,7 @@ focus, camera independence, and removal of the obsolete saved mode.
 The proxy loopback checks ordinary N122/keepalive/neutral and release;
 dispatcher host tests preserve latest coalescing across N120/N122 with
 priority STOP. The existing AVR simulator checks tagged N122 and
-ordinary turn, quantized neutral STOP and retained N120 on the compiled
+ordinary turn, quantized drive neutral and retained N120 on the compiled
 production firmware. These checks do not model real track dynamics,
 encoder feedback, physical gyro sign or measured speed.
 

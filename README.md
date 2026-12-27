@@ -52,7 +52,7 @@ browser / gamepad  ──WiFi──>  proxy stack (host)  ──WiFi──>  ESP
 
 - The **UNO** speaks a small JSON protocol over serial: numbered commands like
   `N102` (rocker drive), `N5` (servo pan/tilt), `N101` (line/obstacle/follow
-  mode), `N21` (rangefinder), plus our `N120` and `N122` (below).
+  mode), `N21` (rangefinder), plus our `N120`, `N122` and `N123` (below).
 - The **ESP32** (`esp32-cam-sta/`) joins your WiFi in station mode, serves the
   cockpit and the camera, and forwards commands to the UNO over `Serial2`
   (GPIO3 RX / GPIO40 TX at 9600 baud). It exposes HTTP on port 80, the MJPEG
@@ -98,6 +98,16 @@ The UNO mixes both motor targets under the existing PWM limits and lease.
 The old N120 low-level command is retained; the new cockpit needs the
 matching ESP32/UNO firmware. See [manual motion intent](docs/manual-motion-intent.md)
 for sign, scale, compatibility and verification.
+
+### UNO firmware: manual camera direction `N123` (#61)
+
+Mouse/arrows and the right stick now request two signed directions (`D1` pan,
+`D2` tilt, each −1/0/+1), rather than incremental absolute angles. The UNO
+owns its local 45°/s trajectory, acceleration, limits and short camera lease.
+N123 neutral brakes to hold independently of N122 drive release; N100 remains
+global STOP. Center and sliders retain N5. See [Camera motion](CAMERA_MOTION.md)
+for compatibility and verification. Use matching experimental ESP32 and UNO
+builds, not an old controller receiving an unknown command.
 
 ### ESP32 camera: a new station-mode firmware
 
