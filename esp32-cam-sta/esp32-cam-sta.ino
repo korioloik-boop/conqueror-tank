@@ -13,7 +13,10 @@ void setup() {
   // netif (192.168.4.1). serial_mux_init() opens the port-100 TCP server, which
   // calls into that stack, so it has to come after the network is up or it
   // locks a not-yet-created tcpip mutex and panics.
-  net_init();
+  if (!net_init()) {
+    // Fail closed; do not start listeners without a valid private hotspot.
+    for (;;) delay(1000);
+  }
   serial_mux_init();
   camera_runtime_init();
   servers_init();
