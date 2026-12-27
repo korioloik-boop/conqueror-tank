@@ -426,6 +426,7 @@ const vidReload = document.getElementById("vidreload");
 if (vidReload) vidReload.onclick = () => { halt(false); loadStream(); };
 
 let ws=null,wsUp=false,pilotIntent=false,padNeedsNeutral=true;
+let automaticPilot=false; // explicit mode selection, not a held manual target
 let driveTicket=0,cameraTicket=0;
 let wantsSession=true,retryTimer=null,busy=false;
 const lamp=$("lamp"),sessionBtn=$("sessionBtn");
@@ -559,12 +560,19 @@ function sendStop(){
 }
 function canPilot() { return wsUp && videoFresh && !document.hidden && document.hasFocus(); }
 function beginPilot(o) {
-  if (!canPilot()) return false;
-  pilotIntent = send(o);
-  return pilotIntent;
+  if (!canPilot() || !send(o)) {
+    // Failure to submit a replacement does not prove that the older motion
+    // stopped. Use the existing STOP-or-close path before forgetting it.
+    if (pilotIntent) halt();
+    return false;
+  }
+  pilotIntent = true;
+  automaticPilot = o.N===101;
+  if (!automaticPilot) clearModes();
+  return true;
 }
 function resetIntent() {
-  pilotIntent = false;
+  pilotIntent = false;automaticPilot=false;
   padNeedsNeutral = true;
   inputSources.keyboard.driveKeys.clear(); clearCameraInput(); releaseMouse();
   motionState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
@@ -577,7 +585,7 @@ function halt(explicit=false) {
 }
 function releaseDrive() {
   if (pilotIntent) sendStop();
-  pilotIntent=false; motionState=null; activeDirection=9;gpCommand=0;renderSpeed();
+  pilotIntent=false;automaticPilot=false; motionState=null; activeDirection=9;gpCommand=0;renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
 }
@@ -1001,7 +1009,9 @@ function demandPWM(f,t) {
   return Math.round(Math.min(DEMAND_SCALE,Math.round(Math.hypot(f,t)))*255/DEMAND_SCALE);
 }
 function sendMotion(f,t,analog=false,assist=false) {
-  if(neutralDemand(f,t)){if(pilotIntent || gpCommand)releaseDrive();return false;}
+  // Neutral manual input releases only a held manual target; an explicitly
+  // selected legacy mode remains under its existing pilot lease.
+  if(neutralDemand(f,t)){if((pilotIntent&&!automaticPilot) || gpCommand)releaseDrive();return false;}
   // Coarse body-demand buckets now replace per-track PWM buckets. Roughly
   // 30 permille keeps differential changes near the old 15-PWM granularity;
   // zero/sign/assist transitions remain distinct, with the same 150 ms rate.
@@ -1084,7 +1094,10 @@ function gpPoll() {
   }
   if(padNeedsNeutral){
     clearPadCamera();
-    if(neutralPad(gp)){padNeedsNeutral=false;GP.prev=[];}
+    // STOP remains available for an explicit mode, even while the manual
+    // stick is waiting to rearm. A held button cannot re-start anything.
+    if(pilotIntent && (pressed(gp,3)||pressed(gp,1)||pressed(gp,9)))halt(true);
+    else if(neutralPad(gp)){padNeedsNeutral=false;GP.prev=[];}
     requestAnimationFrame(gpPoll);return;
   }
   const edge=i=>pressed(gp,i)&&!GP.prev[i];
