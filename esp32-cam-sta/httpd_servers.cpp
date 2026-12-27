@@ -1,6 +1,9 @@
 #include <Arduino.h>
 #include "esp_http_server.h"
 #include "camera.h"
+#include "esp_system.h"
+#include "esp_attr.h"
+#include "server_watchdog.h"
 #include <atomic>
 #include <errno.h>
 #include "lwip/sockets.h"
@@ -14,13 +17,20 @@
 static httpd_handle_t web_hd = NULL;
 static httpd_handle_t stream_hd = NULL;
 
-// Last time we served any client traffic (stream frame, capture, control, ws).
-// A 32-bit millis() write is atomic on this MCU, so no lock is needed. The
-// network deadman (servers_watchdog) uses it to detect a wedged stack.
-static std::atomic<uint32_t> g_last_net{0};
-static std::atomic<bool> camera_ready{false}, stream_active{false};
-static std::atomic<uint32_t> last_capture{0}, last_send{0}, frame_seq{0};
-static std::atomic<unsigned> capture_errors{0};
+namespace wd = server_watchdog;
+struct MillisClock { uint32_t operator()() const { return millis(); } };
+struct WatchLock {
+  portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+  void lock() { portENTER_CRITICAL(&mux); }
+  void unlock() { portEXIT_CRITICAL(&mux); }
+};
+static MillisClock watch_clock;
+static WatchLock watch_lock;
+static wd::State<MillisClock, WatchLock> watch(watch_clock, watch_lock);
+RTC_NOINIT_ATTR static uint32_t restart_marker;
+static wd::Reason previous_watchdog = wd::Reason::none;
+static std::atomic<bool> camera_ready{false};
+static std::atomic<uint32_t> frame_seq{0};
 static SemaphoreHandle_t camera_mux = nullptr;
 static uint32_t last_init_attempt = 0;
 
@@ -29,12 +39,17 @@ static bool camera_lock() {
 }
 static void camera_unlock() { xSemaphoreGive(camera_mux); }
 void camera_runtime_init() {
+  previous_watchdog = wd::decode(restart_marker, esp_reset_reason() == ESP_RST_SW);
+  restart_marker = 0;
   camera_mux = xSemaphoreCreateMutex();
   if (!camera_mux) { ESP.restart(); return; }
   last_init_attempt = millis();
   camera_ready.store(camera_init());
 }
-static inline void net_touch() { g_last_net.store(millis()); }
+static esp_err_t served(esp_err_t result) {
+  if (result == ESP_OK) watch.served();
+  return result;
+}
 
 // True when the request arrived over the hotspot (192.168.4.0/24 peer).
 static bool req_from_ap(httpd_req_t *req) {
@@ -79,7 +94,7 @@ static esp_err_t index_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
   httpd_resp_set_type(req, "text/html");
   httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-  return httpd_resp_send(req, (const char *)DECK_HTML_GZ, DECK_HTML_GZ_LEN);
+  return served(httpd_resp_send(req, (const char *)DECK_HTML_GZ, DECK_HTML_GZ_LEN));
 }
 
 static esp_err_t camera_unavailable(httpd_req_t *req) {
@@ -91,8 +106,8 @@ static esp_err_t capture_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
   if (!camera_lock()) return camera_unavailable(req);
   camera_fb_t *fb = esp_camera_fb_get();
-  if (!fb) { ++capture_errors; camera_unlock(); return camera_unavailable(req); }
-  capture_errors.store(0);
+  watch.snapshotResult(fb != nullptr);
+  if (!fb) { camera_unlock(); return camera_unavailable(req); }
   httpd_resp_set_type(req, "image/jpeg");
   httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=capture.jpg");
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
@@ -100,22 +115,24 @@ static esp_err_t capture_handler(httpd_req_t *req) {
   esp_err_t r = httpd_resp_send(req, (const char *)fb->buf, fb->len);
   esp_camera_fb_return(fb);
   camera_unlock();
-  if (r == ESP_OK) net_touch();
-  return r;
+  return served(r);
 }
 
 static esp_err_t health_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
-  char out[256]; const unsigned long now = millis();
+  const auto h = watch.health();
+  char out[384];
   snprintf(out, sizeof(out),
       "{\"camera_ready\":%s,\"stream_active\":%s,\"capture_age_ms\":%lu,"
-      "\"send_age_ms\":%lu,\"frames\":%lu,\"capture_errors\":%u,\"free_heap\":%u}",
-      camera_ready.load() ? "true" : "false", stream_active.load() ? "true" : "false",
-      now - last_capture.load(), now - last_send.load(), (unsigned long)frame_seq.load(),
-      capture_errors.load(), (unsigned)ESP.getFreeHeap());
+      "\"send_age_ms\":%lu,\"frames\":%lu,\"capture_errors\":%lu,\"free_heap\":%u,"
+      "\"ws_clients\":%u,\"ws_rx_age_ms\":%lu,\"last_watchdog_reset\":\"%s\"}",
+      camera_ready.load() ? "true" : "false", h.stream_active ? "true" : "false",
+      (unsigned long)h.capture_age_ms, (unsigned long)h.send_age_ms,
+      (unsigned long)frame_seq.load(), (unsigned long)h.capture_errors, (unsigned)ESP.getFreeHeap(),
+      h.clients, (unsigned long)h.control_age_ms, wd::name(previous_watchdog));
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-  return httpd_resp_sendstr(req, out);
+  return served(httpd_resp_sendstr(req, out));
 }
 
 static esp_err_t control_handler(httpd_req_t *req) {
@@ -147,8 +164,7 @@ static esp_err_t control_handler(httpd_req_t *req) {
     httpd_resp_set_status(req, "400 Bad Request");
     return httpd_resp_sendstr(req, "unsupported camera setting");
   }
-  net_touch();
-  return httpd_resp_sendstr(req, "ok");
+  return served(httpd_resp_sendstr(req, "ok"));
 }
 
 #define BOUNDARY "frame"
@@ -160,21 +176,22 @@ static esp_err_t stream_handler(httpd_req_t *req) {
   httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=" BOUNDARY);
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-  last_capture.store(millis()); last_send.store(millis()); stream_active.store(true);
+  const auto session = watch.beginStream();
   char hdr[128];
   esp_err_t result = ESP_FAIL;
   int64_t previous_stamp = -1;
   while (true) {
     if (!camera_lock()) { delay(10); continue; }
     camera_fb_t *fb = esp_camera_fb_get();
-    if (!fb) { ++capture_errors; camera_unlock(); break; }
+    if (!fb) { watch.captureProblem(session, false); camera_unlock(); break; }
     const int64_t stamp = int64_t(fb->timestamp.tv_sec) * 1000000 + fb->timestamp.tv_usec;
     if (stamp == previous_stamp) {
-      esp_camera_fb_return(fb); camera_unlock(); ++capture_errors; delay(10);
+      watch.captureProblem(session, true);
+      esp_camera_fb_return(fb); camera_unlock(); delay(10);
       continue;
     }
     previous_stamp = stamp;
-    capture_errors.store(0); last_capture.store(millis());
+    watch.captured(session);
     const uint32_t seq = ++frame_seq;
     size_t n = snprintf(hdr, sizeof(hdr),
         "\r\n--" BOUNDARY "\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\nX-Frame-Sequence: %lu\r\n\r\n",
@@ -183,39 +200,19 @@ static esp_err_t stream_handler(httpd_req_t *req) {
         httpd_resp_send_chunk(req, (const char *)fb->buf, fb->len) == ESP_OK;
     esp_camera_fb_return(fb); camera_unlock();
     if (!sent) break;
-    last_send.store(millis()); net_touch();
+    watch.sent(session);
     delay(1); // allow a waiting capture/control task its turn
   }
-  stream_active.store(false);
+  watch.endStream(session);
   return result; // close on broken pipe or camera failure, not a half-open chunked stream
 }
 
 static httpd_handle_t ws_hd = NULL;
-static int ws_fds[4] = {-1, -1, -1, -1};
-static portMUX_TYPE ws_mux = portMUX_INITIALIZER_UNLOCKED;
-
-static void ws_track(int fd) {
-  taskENTER_CRITICAL(&ws_mux);
-  for (int i = 0; i < 4; i++) if (ws_fds[i] == -1) { ws_fds[i] = fd; break; }
-  taskEXIT_CRITICAL(&ws_mux);
-}
-static void ws_untrack(int fd) {
-  taskENTER_CRITICAL(&ws_mux);
-  for (int i = 0; i < 4; i++) if (ws_fds[i] == fd) ws_fds[i] = -1;
-  taskEXIT_CRITICAL(&ws_mux);
-}
-
-int ws_client_count() {
-  int n = 0;
-  taskENTER_CRITICAL(&ws_mux);
-  for (int i = 0; i < 4; i++) if (ws_fds[i] != -1) n++;
-  taskEXIT_CRITICAL(&ws_mux);
-  return n;
-}
+int ws_client_count() { return watch.health().clients; }
 
 static void ws_close_fn(httpd_handle_t hd, int fd) {
   (void)hd;
-  ws_untrack(fd);
+  watch.closed(fd);
   serial_mux_client_closed(fd);
   close(fd);
 }
@@ -229,8 +226,7 @@ static esp_err_t ws_handler(httpd_req_t *req) {
                 token_eq(v, ACCESS_TOKEN);
       if (!ok) return ESP_FAIL;
     }
-    ws_track(httpd_req_to_sockfd(req));
-    net_touch();
+    watch.opened(httpd_req_to_sockfd(req));
     return ESP_OK;
   }
   httpd_ws_frame_t f = {};
@@ -241,7 +237,7 @@ static esp_err_t ws_handler(httpd_req_t *req) {
   uint8_t buf[201] = {0};
   f.payload = buf;
   if (httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) return ESP_FAIL;
-  net_touch();  // a WS frame (e.g. the deck's 1 Hz heartbeat) arrived
+  watch.received(httpd_req_to_sockfd(req));  // a WS frame (e.g. the deck's 1 Hz heartbeat) arrived
   if (f.type != HTTPD_WS_TYPE_TEXT || !f.final || memchr(buf, 0, f.len)) return ESP_FAIL;
   if (!serial_mux_client_input((const char *)buf, httpd_req_to_sockfd(req))) {
     const char denied[] = "{pilot_busy}";
@@ -266,22 +262,20 @@ static void ws_send_job(void *arg) {
     f.type = HTTPD_WS_TYPE_TEXT;
     f.payload = (uint8_t *)m->data;
     f.len = m->len;
-    httpd_ws_send_frame_async(ws_hd, m->fd, &f);
+    served(httpd_ws_send_frame_async(ws_hd, m->fd, &f));
   }
   free(m);
 }
 
 void ws_broadcast(const char *json, size_t len) {
   if (!ws_hd || len > 200) return;
-  int fds[4];
-  taskENTER_CRITICAL(&ws_mux);
-  for (int i = 0; i < 4; i++) fds[i] = ws_fds[i];
-  taskEXIT_CRITICAL(&ws_mux);
-  for (int i = 0; i < 4; i++) {
-    if (fds[i] == -1) continue;
+  int fds[decltype(watch)::Slots];
+  watch.copyClients(fds);
+  for (int fd : fds) {
+    if (fd == -1) continue;
     WsMsg *m = (WsMsg *)malloc(sizeof(WsMsg));
     if (!m) return;
-    m->fd = fds[i];
+    m->fd = fd;
     m->len = len;
     memcpy(m->data, json, len);
     m->data[len] = 0;
@@ -295,18 +289,10 @@ void servers_watchdog() {
     last_init_attempt = now;
     camera_ready.store(camera_init());
   }
-  // Video-specific health is completely independent of WebSocket heartbeat.
-  // If the camera task is stuck holding a frame/lock, reboot rather than deinit
-  // an in-use driver. UNO's independent lease will stop motion during reboot.
-  if (capture_errors.load() >= 3 || (stream_active.load() &&
-      ((uint32_t)(now - last_capture.load()) > FRAME_STALL_MS ||
-       (uint32_t)(now - last_send.load()) > FRAME_STALL_MS))) {
-    Serial.println("video watchdog: capture/send stalled, restarting");
-    ESP.restart();
-  }
-  const uint32_t touched = g_last_net.load();
-  if (ws_client_count() > 0 && touched && (uint32_t)(now - touched) > NET_STALL_MS) {
-    Serial.println("net watchdog: no traffic, restarting");
+  const auto reason = watch.poll(FRAME_STALL_MS, NET_STALL_MS);
+  if (reason != wd::Reason::none) {
+    restart_marker = wd::encode(reason);
+    Serial.printf("server watchdog: %s, restarting\n", wd::name(reason));
     ESP.restart();
   }
 }
@@ -346,7 +332,7 @@ void servers_init() {
   }
   cfg.server_port = WS_PORT;
   cfg.ctrl_port = 32770;
-  cfg.max_open_sockets = 4;  // matches ws_fds[4]
+  cfg.max_open_sockets = 4;  // matches the watchdog client table
   cfg.close_fn = ws_close_fn;
   if (httpd_start(&ws_hd, &cfg) == ESP_OK) {
     httpd_uri_t u = {};
