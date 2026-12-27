@@ -43,6 +43,8 @@ Device counters accumulate since boot, across stream reconnects. `sample_us`, `l
 
 Viewer counters reset on page reload and are collected only while the diagnostics panel is open. RX counts complete multipart payloads delivered to that tab, including busy drops and invalid JPEG markers. Decode errors are failed image loads; decoded is successful image loads. **Display*** counts at most one successfully loaded image per visible requestAnimationFrame opportunity; multiple decodes before one callback coalesce. It is an estimate, not proof of panel scanout. The viewer's age histogram is **receive→render opportunity on the same browser clock**, with the same six bins. Don't subtract browser times from ESP times. The optional single-operator proxy buffer is not separately instrumented here.
 
+The `network` JSON object reports independent control text/admission ages and bounded outbound queue/drop/worker-stack counters; see [field definitions](NETWORK_DELIVERY.md).
+
 ## Cost and optional diagnostics
 
 Both supported builds use fixed-size counters, no frame copies or heap allocation for bookkeeping, and a short lock for updates and snapshots. No per-frame logging or periodic requests with the panel closed. The open panel polls sequentially at about two-second intervals; heap queries run on demand. Use 2–5 s samples, not a tight poll.

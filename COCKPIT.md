@@ -59,7 +59,7 @@ capture is unavailable use the explicit touch or standard gamepad mode.
 Toggle **Diagnostics** in the header or append `diag=1` to the URL. The panel
 compares capture/send and receive/presentation-opportunity FPS, windowed
 ESP send-age p95 bucket, internal heap/PSRAM, STA signal and link state.
-Expanded detail links the metrics to actual error/memory counts. The active session can query the device. The proxy
+Expanded detail also reports independent control receive/admission ages and bounded outbound queue/drop counters; healthy video alone does not establish a healthy control connection. See [network delivery](NETWORK_DELIVERY.md). The active session can query the device. The proxy
 forwards the existing bounded `/video-diag` read and keeps its token server-side.
 On the camera's own page the poll is same-origin; when reaching the camera
 cross-origin from another arbitrary web origin, browser policy may leave

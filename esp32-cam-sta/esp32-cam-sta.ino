@@ -6,12 +6,13 @@
 #include "video_diag.h"
 #include "httpd_servers.h"
 #include "serial_mux.h"
+#include "network_transport.h"
 
 void setup() {
   Serial.begin(115200);
   pinMode(STATUS_LED_PIN, OUTPUT);
   // net_init() must precede serial_mux_init(): it brings up the LWIP TCP/IP stack and the AP
-  // netif (192.168.4.1). serial_mux_init() opens the port-100 TCP server, which
+  // netif (192.168.4.1). The network worker opens the legacy TCP server, which
   // calls into that stack, so it has to come after the network is up or it
   // locks a not-yet-created tcpip mutex and panics.
   // Subscribe before net_init so the first STA association is observed.
@@ -23,6 +24,7 @@ void setup() {
   serial_mux_init();
   camera_runtime_init();
   servers_init();
+  network_transport::start();
 
   // Task watchdog on the loop task: a hard freeze that stops loop() for
   // WDT_TIMEOUT_MS panic-reboots the chip instead of leaving it wedged until a

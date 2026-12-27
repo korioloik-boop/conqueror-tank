@@ -216,3 +216,11 @@ expectNoSend(()=>run("halt(true)")); // no silent STOP drop; the admitted link c
 assert.equal(run("wsUp"),false);
 assert.equal(run("wantsSession"),false);
 console.log("Dispatcher statuses distinguish query backpressure, stale camera targets and motion; unconfirmed STOP closes session");
+
+// A fresh video image must not make an old control RX sample look live.
+run('wsUp=true; videoFresh=true; diagPrevious={network:{rx_age_ms:3000,accept_age_ms:321,reject_age_ms:-1,accepted:3,rejected:1,depth:2,high_water:4,sent:9,dropped_full:2,rx:11}};viewerSample()');
+assert.equal(element("diagLink").textContent,"Control stale");
+assert.match(element("diagMore").textContent,/Command acceptance 3 · rejected 1/);
+run('diagPrevious.network.rx_age_ms=100;viewerSample()');
+assert.equal(element("diagLink").textContent,"Control live");
+console.log("Independent control liveness and acceptance metrics rendered");

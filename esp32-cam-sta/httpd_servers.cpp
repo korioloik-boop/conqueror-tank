@@ -5,6 +5,7 @@
 #include "esp_attr.h"
 #include "server_watchdog.h"
 #include "operator_session.h"
+#include "network_transport.h"
 #include <atomic>
 #include <errno.h>
 #include "lwip/sockets.h"
@@ -121,10 +122,11 @@ struct StreamPermit {
   }
   ~StreamPermit(){if(token)session.endStream(token);}
 };
-bool operator_legacy_claim(){return session.openLegacy();}
-void operator_legacy_release(){
+uint32_t operator_legacy_claim(){return session.openLegacy()?session.legacyToken():0;}
+void operator_legacy_release(uint32_t generation){
+  if(session.legacyToken()!=generation)return;
   const auto token=session.closingControl(operator_session::Legacy);
-  if(token)session.controlClosed(token);
+  if(token==generation)session.controlClosed(token);
 }
 
 static esp_err_t index_handler(httpd_req_t *req) {
@@ -299,10 +301,25 @@ static esp_err_t ws_status(httpd_req_t* req,const char* text){
   f.type=HTTPD_WS_TYPE_TEXT;f.payload=(uint8_t*)text;f.len=strlen(text);
   return httpd_ws_send_frame(req,&f);
 }
+// A control socket's own protocol replies (including automatic ping/close
+// frames) must not use a blocking send override either. HTTPD may send a
+// frame header and payload separately: any short write invalidates framing.
+static void retireSocket(int fd){
+  const auto token=session.closingControl(fd);
+  if(token)network_transport::closed(token);
+  shutdown(fd,SHUT_RDWR);
+}
+static int ws_nonblocking_send(httpd_handle_t,int fd,const char* buf,size_t len,int flags){
+  if(!len)return 0;
+  if(network_transport::sendOnce(fd,buf,len,flags)==network_transport::Outcome::sent)return int(len);
+  retireSocket(fd);
+  return HTTPD_SOCK_ERR_FAIL;
+}
 static void ws_close_fn(httpd_handle_t hd, int fd) {
   (void)hd;
   const auto token=session.closingControl(fd);
   if(token){
+    network_transport::closed(token);
     watch.closed(fd);
     serial_mux_client_closed(fd);
   }
@@ -320,6 +337,7 @@ static esp_err_t ws_handler(httpd_req_t *req) {
          httpd_query_key_value(q,"k",v,sizeof(v))!=ESP_OK ||
          !token_eq(v,ACCESS_TOKEN))return ESP_FAIL;
     }
+    if(httpd_sess_set_send_override(req->handle,fd,ws_nonblocking_send)!=ESP_OK)return ESP_FAIL;
     char sid[operator_session::IdLength+1]={};
     const auto token=read_sid(req,sid)?session.openWeb(fd,sid):0;
     if(!token){
@@ -328,9 +346,14 @@ static esp_err_t ws_handler(httpd_req_t *req) {
     }
     if(!serial_mux_client_opened(fd,token))return ESP_FAIL;
     watch.opened(fd);
+    network_transport::opened(token,network_transport::Channel::web);
     return ws_status(req,"{link_up}");
   }
-  if(!session.webToken(fd))return ESP_FAIL;
+  const auto admitted=session.webToken(fd);
+  if(!admitted)return ESP_FAIL;
+  if(network_transport::webCloseRequested()==admitted){
+    session.requestWebClose(admitted);network_transport::closed(admitted);return ESP_FAIL;
+  }
   httpd_ws_frame_t f = {};
   f.type = HTTPD_WS_TYPE_TEXT;
   if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK) return ESP_FAIL;  // query length
@@ -342,64 +365,79 @@ static esp_err_t ws_handler(httpd_req_t *req) {
   if (f.type != HTTPD_WS_TYPE_TEXT || !f.final || memchr(buf, 0, f.len)) return ESP_FAIL;
   if(!session.received(fd))return ESP_FAIL;
   watch.received(fd);
+  const auto generation=session.webToken(fd);
+  if(!generation)return ESP_FAIL;
+  network_transport::recordRx(generation);
   const auto result=serial_mux_client_input((const char*)buf,fd);
   if(result.status==command_dispatch::Status::Connectivity)return ESP_OK;
+  network_transport::recordCommand(generation,result.accepted());
   char status[128];
   const int n=snprintf(status,sizeof(status),
     "{\"dispatch\":\"%s\",\"N\":%u,\"ticket\":%lu,\"replaced\":%u}",
     command_dispatch::name(result.status),unsigned(result.opcode),
     (unsigned long)result.ticket,unsigned(result.replaced));
   if(n<0||size_t(n)>=sizeof(status))return ESP_FAIL;
-  // This is admission, not physical completion. #33 moves status writes
-  // onto its generation-tagged, bounded network outbound worker.
-  return ws_status(req,status);
+  // Admission status uses the same generation-tagged outbound queue.
+  return network_transport::publishStatus(generation,status,size_t(n))?ESP_OK:ESP_FAIL;
 }
 
-struct WsMsg { uint32_t generation; size_t len; char data[201]; };
-
-static void ws_send_job(void *arg) {
-  WsMsg *m = (WsMsg *)arg;
-  // This job runs on the httpd task after ws_broadcast queued it. The fd may
-  // have closed (and possibly been reused) in the interim, so only send if it
-  // is still a live WebSocket client.
-  const int fd=session.webFd(m->generation);
-  if (fd>=0 && httpd_ws_get_fd_info(ws_hd, fd) == HTTPD_WS_CLIENT_WEBSOCKET) {
-    httpd_ws_frame_t f = {};
-    f.type = HTTPD_WS_TYPE_TEXT;
-    f.payload = (uint8_t *)m->data;
-    f.len = m->len;
-    served(httpd_ws_send_frame_async(ws_hd, fd, &f));
+static void ws_send_job(void* arg){
+  const auto generation=uint32_t(uintptr_t(arg));
+  network_transport::Message m;
+  if(network_transport::takeWeb(generation,m)){
+    const int fd=session.webFd(generation);
+    if(fd<0)network_transport::completed(network_transport::Outcome::stale);
+    else{
+      // One complete unmasked frame, one nonblocking socket send, on the
+      // socket-owning HTTPD task. No other writer can interleave WS frames.
+      uint8_t wire[network_outbox::MaxPayload+4];
+      const size_t n=network_outbox::webFrame(m,wire);
+      auto outcome=n?network_transport::sendOnce(fd,wire,n):network_transport::Outcome::failed;
+      if(outcome==network_transport::Outcome::sent)watch.served();
+      // A zero-byte telemetry would-block is a bounded drop. Critical status
+      // cannot be silently discarded; a partial frame always closes.
+      if(outcome==network_transport::Outcome::failed ||
+         (outcome==network_transport::Outcome::would_block&&m.status)){
+        retireSocket(fd);outcome=network_transport::Outcome::failed;
+      }
+      network_transport::completed(outcome);
+    }
   }
-  free(m);
-}
-
-bool ws_publish_dispatch(uint32_t generation,const char *json,size_t len) {
-  if(!ws_hd||len>200||session.webFd(generation)<0)return false;
-  WsMsg *m=(WsMsg*)malloc(sizeof(WsMsg));
-  if(!m)return false;
-  m->generation=generation;m->len=len;memcpy(m->data,json,len);m->data[len]=0;
-  if(httpd_queue_work(ws_hd,ws_send_job,m)!=ESP_OK){free(m);return false;}
-  return true;
-}
-void ws_broadcast(const char *json,size_t len) {
-  ws_publish_dispatch(session.webToken(),json,len);
+  network_transport::finishWebJob(generation);
 }
 
 static void session_shutdown_job(void* arg){
   const auto generation=uint32_t(uintptr_t(arg));
-  // Runs on the WS server task, the same task as the close callback. Check
-  // the generation here so an old queued shutdown cannot close a reused fd.
   const int fd=session.closingFd(generation);
   if(fd>=0 && shutdown(fd,SHUT_RDWR)!=0)session.retryJob(generation);
 }
 
-void servers_watchdog() {
-  const uint32_t now = millis();
-  if(ws_hd){
-    const auto token=session.expiredJob(6000);
-    if(token && httpd_queue_work(ws_hd,session_shutdown_job,(void*)uintptr_t(token))!=ESP_OK)
+// Called from the network worker, not the UART/control or Arduino loop.
+// Even posting HTTPD work (UDP control socket) cannot stall command intake.
+void ws_network_pump(){
+  if(!ws_hd)return;
+  if(const auto requested=network_transport::webCloseRequested()){
+    session.requestWebClose(requested);network_transport::closed(requested);
+  }
+  if(const auto expired=session.expireControl(6000))network_transport::closed(expired);
+  if(const auto token=session.expiredJob(6000)){
+    if(httpd_queue_work(ws_hd,session_shutdown_job,(void*)uintptr_t(token))!=ESP_OK)
       session.retryJob(token);
   }
+  if(const auto job=network_transport::reserveWebJob()){
+    if(httpd_queue_work(ws_hd,ws_send_job,(void*)uintptr_t(job))!=ESP_OK)
+      network_transport::postingFailed(job);
+  }
+}
+
+void servers_watchdog() {
+  const uint32_t now = millis();
+  // Invalidate idle control even if the network writer is stalled; the
+  // worker posts the generation-checked actual shutdown independently.
+  if(const auto requested=network_transport::webCloseRequested()){
+    session.requestWebClose(requested);network_transport::closed(requested);
+  }
+  if(const auto expired=session.expireControl(6000))network_transport::closed(expired);
   if (!camera_ready.load() && now - last_init_attempt >= 5000) {
     last_init_attempt = now;
     camera_ready.store(camera_init());
