@@ -28,8 +28,14 @@ The periodic scheduler uses unsigned elapsed time and does not perform catch-up
 bursts. The sonar trigger still needs a fixed 2+10 us pulse. Its echo window
 is asynchronous, with only short atomic sections for ISR/foreground handoff;
 Timer1 remains owned by Servo. PCINT4 on D12 matches this UNO shield. An open
-range/unsupported echo still maps to 150 cm (legacy protocol), not a new
-error code. N21 can return the initial sentinel before the first result.
+range/unsupported echo still maps to 150 cm **for legacy N21 telemetry**,
+not a new wire error code. N21 can return the initial sentinel before the
+first result. Internally, no usable return (including a distance outside
+the represented range) is distinct from a measured 150 cm. Obstacle and
+Follow stay stopped with no valid result or a sample older than 250 ms;
+an open area that provides no echo is therefore also treated conservatively.
+The normal polling continues. Leaving Follow resets its search phase, and
+its existing search always ends stopped.
 The ordinary standby now pings continuously rather than waiting for N21;
 that is an explicit 5 Hz freshness/power trade-off.
 

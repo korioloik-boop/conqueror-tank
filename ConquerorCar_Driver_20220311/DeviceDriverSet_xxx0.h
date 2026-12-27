@@ -137,7 +137,8 @@ public:
   bool Start(uint16_t intervalMs);
   void Tick();
   bool Pending() const;
-  uint16_t Distance() const;
+  uint16_t Distance() const; // legacy telemetry; invalid reads remain 150 cm
+  bool DistanceValid() const; // internal sample validity and cache age
 
 private:
 #define TRIG_PIN 13      // Arduino pin tied to trigger pin on the ultrasonic sensor.
