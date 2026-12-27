@@ -188,7 +188,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
       <button data-d="5" aria-label="Forward left"></button><button data-d="1" aria-label="Forward"></button><button data-d="7" aria-label="Forward right"></button>
       <button data-d="3" aria-label="Left"></button><button data-d="9" aria-label="Stop"></button><button data-d="4" aria-label="Right"></button>
       <button data-d="6" aria-label="Reverse left"></button><button data-d="2" aria-label="Reverse"></button><button data-d="8" aria-label="Reverse right"></button></div></section>
-    <section id="gamepadControls"><h2>DualShock drive scheme</h2><div class="gprow"><select aria-label="Gamepad drive scheme" id="gpmode"><option value="simplified">Simplified</option><option value="manual">Independent tracks</option></select><button id="gptoggle">SIMPLIFIED</button></div><p id="gphint"></p></section>
+    <section id="gamepadControls"><h2>DualShock drive scheme</h2><div class="gprow"><select aria-label="Gamepad drive scheme" id="gpmode"><option value="simplified">Arcade</option><option value="manual">Independent tracks</option></select><button id="gptoggle">ARCADE</button></div><p id="gphint"></p></section>
     <section id="touchCamera"><h2>Camera target</h2><label>Pan <input type="range" id="pan" min="0" max="180" value="90"></label>
       <label>Tilt <input type="range" id="tilt" min="70" max="150" value="90"></label>
       <p>Requested angle, not measured position.</p></section>
@@ -942,6 +942,7 @@ const GP_DZ=0.35;
 const gpLamp=$("padlamp"),gpDbg=$("gpdbg");
 const debugPad=q.get("gpdebug")!==null;
 if(debugPad)gpDbg.style.display="block";
+// Keep the stored "simplified" value so existing profile preferences survive.
 let gpMode="simplified";
 try {if(localStorage.getItem("gpmode")==="manual")gpMode="manual";} catch(_){}
 const gpSel=$("gpmode"),gpToggle=$("gptoggle"),gpHint=$("gphint");
@@ -1022,8 +1023,8 @@ function tankDrive(aSp,aDir,bSp,bDir,analog=false,assist=false) {
 function setGpMode(m) {
   halt();gpMode=m==="manual"?"manual":"simplified";
   try{localStorage.setItem("gpmode",gpMode);}catch(_){}
-  gpSel.value=gpMode;gpToggle.textContent=gpMode==="manual"?"TRACKS":"SIMPLIFIED";
-  gpHint.textContent=gpMode==="manual"?"L/R sticks = tracks · D-pad + shoulders = camera":"L-stick = drive · R-stick = camera";
+  gpSel.value=gpMode;gpToggle.textContent=gpMode==="manual"?"TRACKS":"ARCADE";
+  gpHint.textContent=gpMode==="manual"?"L/R sticks = tracks · D-pad + shoulders = camera":"L-stick = forward/reverse + turn · R-stick = camera";
 }
 gpSel.onchange=()=>setGpMode(gpSel.value);
 gpToggle.onclick=()=>setGpMode(gpMode==="manual"?"simplified":"manual");
@@ -1034,6 +1035,21 @@ function radialStick(x,y) {
   const u=unitInput(x,y);
   if(u.length<=GP_DZ)return {x:0,y:0,strength:0};
   return {x:u.x,y:u.y,strength:(Math.min(1,u.length)-GP_DZ)/(1-GP_DZ)};
+}
+// WPILib-inspired Arcade mixer for a radially normalized stick. Positive Y
+// on a browser pad means reverse; positive X requests a right turn (A is
+// the right track). Scale the pair together, preserving the ratio and the
+// existing radial strength as the maximum absolute PWM. Do not square the
+// inputs or add another slew limiter: the UNO already owns the motor ramp.
+function arcadeTracks(move) {
+  const forward=-move.y, turn=move.x;
+  const sum=Math.abs(forward)+Math.abs(turn);
+  const scale=sum ? GP_TRK_MAX*move.strength/sum : 0;
+  const target=value=>{
+    const pwm=Math.round(Math.abs(value)*scale);
+    return [pwm,pwm ? (value>0 ? 1 : 2) : 0];
+  };
+  return [...target(forward-turn),...target(forward+turn)];
 }
 const lookOctants={1:[0,-1],7:[1,-1],4:[1,0],8:[1,1],2:[0,1],6:[-1,1],3:[-1,0],5:[-1,-1],9:[0,0]};
 function stickLook(x,y){
@@ -1110,10 +1126,10 @@ function gpPoll() {
       tilt:Number(pressed(gp,13)||pressed(gp,6))-Number(pressed(gp,12)||pressed(gp,7))};
   } else {
     const move=radialStick(gp.axes[0],gp.axes[1]);
-    const dir=octant(move),pwm=Math.round(move.strength*GP_TRK_MAX);
-    if(dir===9 || !pwm){if(pilotIntent)releaseDrive();}
-    else drive(dir,pwm,true);
-    GP.dir=dir;
+    // Heading assist is an explicit straight intent, not equality caused
+    // by rounding the two PWM values during a tiny deliberate turn.
+    const assist=gyroAssistEnabled && move.x===0 && move.strength>0;
+    tankDrive(...arcadeTracks(move),true,assist);
     look=stickLook(gp.axes[2],gp.axes[3]);
   }
   Object.assign(inputSources.gamepad,look,{sampledAt:performance.now()});

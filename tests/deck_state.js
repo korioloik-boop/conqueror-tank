@@ -181,6 +181,36 @@ const diag=run('radialStick(1,-1)');assert.equal(diag.strength,1);
 assert(Math.abs(Math.hypot(diag.x,diag.y)-1)<1e-12);
 assert.equal(run('radialStick(.24,.24).strength'),0);
 assert(run('radialStick(.3,.3).strength')>0);
+assert.equal(element("gptoggle").textContent,"ARCADE");
+// Exercise the real Arcade mixer, not a second implementation of it.
+const arcade=(x,y)=>JSON.parse(run(`JSON.stringify(arcadeTracks(radialStick(${x},${y})))`));
+const signed=t=>[t[0]*(t[1]===2?-1:1),t[2]*(t[3]===2?-1:1)];
+for (const [x,y] of [[0,0],[.35,0],[.24,.24],[.351,0],['NaN',1],[0,'Infinity']])
+  assert.deepEqual(arcade(x,y),[0,0,0,0]);
+assert.deepEqual(arcade(0,-1),[255,1,255,1]);
+assert.deepEqual(arcade(0,1),[255,2,255,2]);
+assert.deepEqual(arcade(1,0),[255,2,255,1]);
+assert.deepEqual(arcade(-1,0),[255,1,255,2]);
+assert.deepEqual(arcade(1,-1),[0,0,255,1]);
+assert.deepEqual(arcade(-1,-1),[255,1,0,0]);
+assert.deepEqual(arcade(1,1),[255,2,0,0]);
+assert.deepEqual(arcade(-1,1),[0,0,255,2]);
+const radius=.8,maxPWM=Math.round((radius-.35)/(1-.35)*255);
+let previous=signed(arcade(0,-radius));
+assert.deepEqual(previous,[maxPWM,maxPWM]);
+// Fixed deflection through the former 22.5-degree sector boundary. Both
+// targets vary continuously (apart from integer PWM rounding), outer output
+// stays at the requested radial strength, and no side jumps to half PWM.
+for(let angle=.002;angle<=Math.PI/4;angle+=.002){
+  const x=radius*Math.sin(angle),y=-radius*Math.cos(angle);
+  const pair=signed(arcade(x,y));
+  assert.equal(pair[1],maxPWM);
+  assert(pair[0]<=previous[0] && previous[0]-pair[0]<=2);
+  assert.deepEqual(signed(arcade(-x,y)),[pair[1],pair[0]]);
+  assert.deepEqual(signed(arcade(-x,-y)),pair.map(v=>-v||0));
+  previous=pair;
+}
+console.log("Arcade mapping: neutral, cardinal/diagonal, symmetry and continuous turn through former sectors");
 assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.9,.01))')),{pan:-1,tilt:0});
 assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.3,-.3))')),{pan:-1,tilt:-1});
 pads=[gp];expectNoSend(()=>poll()); // held stick on connect is not armed
@@ -196,8 +226,20 @@ gp.buttons[3].pressed=false;expectNoSend(()=>poll()); // held directional stick 
 gp.axes=[0,0,0,0];poll();gp.axes[1]=-.675;poll();assert.equal(last().N,120);
 expectNoSend(()=>{key("w","KeyW");key("+","Equal");wheel(-1);});
 gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
-// A normalized full diagonal retains the original bounded track mapping.
-gp.axes=[1,-1,0,0];poll();assert.deepEqual(last(),{H:"t",N:120,D1:127,D2:1,D3:255,D4:1});
+// A gradual intentional turn changes the paired N120 target without
+// touching the camera path, and retains the 150 ms analog throttle.
+gp.axes=[0,-.8,0,0];poll();
+assert.equal(last().N,120);assert.equal(last().D1,maxPWM);assert.equal(last().D3,maxPWM);
+gp.axes=[.05,-.8,0,0];expectNoSend(()=>poll(50));
+poll(100);assert.deepEqual([last().D1,last().D2,last().D3,last().D4],arcade(.05,-.8));
+assert(last().D1<maxPWM && last().D1>maxPWM/2);
+expectNoSend(()=>poll(150)); // steady target coalesces
+gp.axes=[.10,-.8,0,0];poll();
+assert.deepEqual([last().D1,last().D2,last().D3,last().D4],arcade(.10,-.8));
+gp.axes=[0,0,0,0];poll(1);assert.equal(last().N,100); // neutral bypasses throttle
+// At full diagonal the outer track remains bounded by radial strength;
+// the continuously mixed inner track reaches zero.
+gp.axes=[1,-1,0,0];poll();assert.deepEqual(last(),{H:"t",N:120,D1:0,D2:0,D3:255,D4:1});
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"100");
 gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);
 run('centerCamera()');poll();gp.axes[2]=.39;poll();tick(150);assert.equal(last().D2,84);
@@ -246,6 +288,13 @@ run('selectProfile("touch");drive(1)');assert.equal(last().G,1);
 run('selectProfile("gamepad");setGpMode("simplified")');
 gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,0];poll();
 assert.equal(last().G,1);assert.equal(last().D1,255);
+// A sub-PWM steering component still cancels assistance. The assist bit is
+// part of the target key; do not infer intent from equal rounded outputs.
+gp.axes=[.0001,-1,0,0];expectNoSend(()=>poll(50));
+poll(100);assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:1,D3:255,D4:1});
+gp.axes=[0,-1,0,0];poll();assert.equal(last().G,1);
+gp.axes=[.1,-1,0,0];poll();assert(!("G" in last()));assert(last().D1<last().D3);
+gp.axes=[0,1,0,0];poll();assert.equal(last().G,1);assert.equal(last().D2,2);
 gp.axes=[1,0,0,0];poll();assert(!("G" in last()));
 run('setGpMode("manual")');gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,-1];poll();
 assert.deepEqual(last(),{H:"t",N:120,D1:255,D2:1,D3:255,D4:1});
