@@ -24,18 +24,20 @@ class DiagnosticProxyTests(unittest.IsolatedAsyncioTestCase):
                 raise web.HTTPFound("http://invalid.local/")
             if self.reply == "missing":
                 return web.Response(status=404, text="hidden")
+            if req.path == "/dispatch":
+                return web.json_response({"accepted": 6, "written": 4, "superseded": 1, "pending": 1})
             return web.json_response({"version": 1, "sample_us": 12000, "captured": 8, "sent": 6})
         self.runners = []
-        r, port = await serve([web.get("/video-diag", device)])
+        r, port = await serve([web.get("/video-diag", device), web.get("/dispatch", device)])
         self.runners.append(r)
         p.TANK, p.WEB_PORT, p.TOKEN = "127.0.0.1", port, "mock_device_key"
         operator=p.Operator()
         self.sid="1"*32
         lease=operator.claim(self.sid);operator.activate(lease)
-        r, port = await serve([web.get("/video-diag", p.video_diag), web.get("/", p.index)],{p.OPERATOR:operator})
+        r, port = await serve([web.get("/video-diag", p.video_diag), web.get("/dispatch", p.video_diag), web.get("/", p.index)],{p.OPERATOR:operator})
         self.runners.append(r)
         d.UPSTREAM, d.TOKEN = f"http://127.0.0.1:{port}", "mock_front_key"
-        r, port = await serve([web.get("/video-diag", d.video_diag), web.get("/", d.index)])
+        r, port = await serve([web.get("/video-diag", d.video_diag), web.get("/dispatch", d.video_diag), web.get("/", d.index)])
         self.runners.append(r)
         self.front = f"http://127.0.0.1:{port}"
         self.client = ClientSession()
@@ -58,6 +60,15 @@ class DiagnosticProxyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r.headers.get("Cache-Control"), "no-store")
             self.assertEqual((await r.json())["sent"], 6)
         self.assertEqual(self.requests, [{"k":"mock_device_key","sid":self.sid}])
+
+    async def test_dispatch_diagnostics_keep_session_gate(self):
+        async with self.client.get(self.front + "/dispatch", params={"sid": self.sid}) as r:
+            self.assertEqual(r.status, 403)
+        self.assertEqual(self.requests, [])
+        async with self.client.get(self.front + "/dispatch", params={"sid": self.sid, "k": "mock_front_key"}) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(await r.json(), {"accepted": 6, "written": 4, "superseded": 1, "pending": 1})
+        self.assertEqual(self.requests, [{"k": "mock_device_key", "sid": self.sid}])
 
     async def test_upstream_failures_are_bounded(self):
         for kind in ("large", "redirect", "missing"):
