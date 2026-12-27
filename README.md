@@ -101,6 +101,19 @@ remotely). Notable settings:
 - **Auto-recovery watchdogs**: independent capture/send deadlines plus the existing task/network watchdogs. Browser decoding and reconnect are separately monitored; no WebSocket heartbeat can mask an expired video deadline.
 - Token-gated API so the tank is not wide open on your network.
 
+**Image orientation (S3):** the firmware reverses the camera driver's freshly
+initialized horizontal mirror setting to compensate for the reported mirrored
+ELEGOO S3 image (#46). This is a sensor setting, so both MJPEG and JPEG snapshots
+get the same correction without changing camera or movement commands. The
+existing OV3660 vertical flip and WROVER defaults are unchanged. During an active
+authorized cockpit session the existing `/control?var=hmirror&val=0` or
+`val=1` camera API can override horizontal orientation; the override lasts
+until camera reinitialization. Verify the default on hardware with the robot
+stationary and an asymmetric printed target (readable text and a marker on one
+side). Compare both the live feed and a new snapshot after any queued startup
+frames have cleared, then repeat after restarting. Hardware validation is needed
+for different module revisions.
+
 ### The cockpit, proxy, and CLI
 
 The browser cockpit supports explicit keyboard/mouse, standard DualShock 4,
