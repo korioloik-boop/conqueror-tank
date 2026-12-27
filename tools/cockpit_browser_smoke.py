@@ -167,6 +167,15 @@ async def main():
           await ev("__pad.axes=[0,-.675,0,0]");await asyncio.sleep(.3)
           assert any(c.get("N")==120 and c.get("D1")==128 for c in commands[start:])
           assert await ev("speedGauge.getAttribute('aria-valuenow')")=="50"
+          # A small left-stick turn, previously still in the straight sector,
+          # must now alter the paired target. The right stick still requests
+          # camera motion independently through the same actual WS bridge.
+          start=len(commands)
+          await ev("__pad.axes=[.08,-.675,.8,0]");await asyncio.sleep(.45)
+          turn=[c for c in commands[start:] if c.get("N")==120]
+          assert turn and turn[-1]["D1"]<128 and turn[-1]["D3"]>=128
+          assert turn[-1]["D2"]==turn[-1]["D4"]==1
+          assert any(c.get("N")==5 and c.get("D1")==1 for c in commands[start:])
           start=len(commands)
           await ev("__pad.buttons[2].pressed=true");await asyncio.sleep(.3)
           assert any(c.get("N")==5 and c.get("D1")==3 and c.get("D2")==90 for c in commands[start:])

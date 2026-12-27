@@ -9,7 +9,7 @@ extends a lease, or bypasses the existing PWM ramp/STOP path.
 
 ## Why an explicit request?
 
-The browser's keyboard, touch and simplified DS4 directional controls
+The browser's keyboard, touch and DS4 Arcade controls
 and the independent-track DS4 controls all send N120. Two independent
 sticks can happen to command equal nonzero PWM in the same direction.
 The UNO cannot distinguish that coincidence from an intentional straight
@@ -17,9 +17,13 @@ command from the old message alone.
 
 The optional checkbox **Use gyro for straight forward/reverse** in Controls
 & settings is off on every page load. Changing it stops the currently held
-drive; the operator makes a fresh input. If enabled, only the directional
-forward/reverse paths add integer `"G":1` to N120. Turning, diagonal,
-independent-track, neutral, and legacy commands do not set it. It is not a
+drive; the operator makes a fresh input. If enabled, only explicitly
+straight forward/reverse input adds integer `"G":1` to N120. For Arcade
+Drive (#55), the horizontal stick component must be zero after the radial
+dead-zone mapping, before any track PWM rounding. Even a small deliberate
+turn that rounds to equal PWMs removes the flag on the next normally
+paced target. Turning, diagonal, independent-track, neutral, and legacy
+commands do not set it. It is not a
 persistent robot mode. The UI shows a request, not feedback that the
 sensor is calibrated or that assistance is currently applied.
 

@@ -31,7 +31,7 @@ existing independent firmware and proxy pilot leases are unchanged.
 | Profile | Movement | Camera |
 | --- | --- | --- |
 | Keyboard | WASD, combinations for diagonals. +/− adjusts the selected PWM cap by 10% (initially 50%; zero stops). | Click Fullscreen, then deliberately click video to lock the mouse. Move mouse or arrows to choose direction. Wheel changes only the drive cap while locked; normal page scroll works outside capture. Escape releases and stops. |
-| DualShock 4, simplified | Standard left stick chooses 8-way direction; magnitude outside the dead zone scales requested PWM. | Standard right stick chooses direction, not camera speed. |
+| DualShock 4, Arcade (default) | Standard left stick: Y sets forward/reverse, X sets turn. Both tracks vary continuously with the input outside the dead zone. | Standard right stick chooses direction, not camera speed. |
 | DualShock 4, independent tracks | L/R vertical sticks drive their respective tracks with proportional PWM. | D-pad or shoulders for direction. |
 | Touch | Hold an arrow in Controls & settings; release or cancel to stop. +/− controls cap. | Absolute target sliders. |
 
@@ -65,9 +65,9 @@ servo and motor trajectories, with no additional software inertia.
   single braking lead from [camera smoothing](CAMERA_MOTION.md#directional-cockpit-waypoint-smoothing-45)
   remain unchanged; touch still consumes the latest absolute angle.
 - Each standard gamepad poll copies axes and button states before deriving
-  button edges or direction. Simplified drive applies the circular 0.35 dead
-  zone to the left stick, rescales radial magnitude for proportional PWM, and
-  clips diagonals at full strength. The right stick uses the same radial dead
+  button edges or direction. The left stick uses the circular 0.35 dead
+  zone and rescales radial magnitude for proportional maximum PWM. Arcade drive
+  mixes the two stick components continuously (see below). The right stick uses the same radial dead
   zone and an eight-way direction, not magnitude-scaled camera speed; a tiny
   orthogonal component does not unintentionally activate the other axis.
   Both active camera axes retain the UNO's fixed per-axis limit of 45°/s.
@@ -85,6 +85,34 @@ firmware speed or mechanical calibration is introduced. Host tests exercise
 actual browser handlers, radial boundary/diagonal cases, copied pad snapshots,
 independent axes, STOP/re-arm and the existing camera waypoint sequence. Physical
 controller behavior still requires the owner's ordinary stationary comparison.
+
+### Continuous Arcade drive (#55)
+
+The previous simplified mode rounded the left stick direction to eight sectors.
+Crossing a sector boundary immediately changed an inner track from full to
+half PWM. Arcade drive takes inspiration from WPILib's
+[DifferentialDrive::ArcadeDriveIK](https://github.com/wpilibsuite/allwpilib/blob/v2026.2.1/wpilibc/src/main/native/cpp/drive/DifferentialDrive.cpp)
+but adapts normalization to our existing circular dead zone: it mixes forward
+and turn, then scales both targets together so the outer track's absolute PWM
+remains the stick's radial strength. A gentle rightward deflection while
+moving forward progressively reduces the right track without the old sector
+jump; X alone requests rotation. There is still integer PWM rounding and
+15-PWM-bucket/150 ms analog command coalescing. A perfectly diagonal input
+can request zero on one side, with the other at the original radial cap.
+The requested values are duty cycle, not measured speed.
+
+Arcade is the new label for the existing default scheme (the stored
+`simplified` identifier remains compatible). Independent tracks, touch,
+keyboard and the right-stick camera mapping are unchanged. No extra
+smoothing, squared input, minimum duty, new UART command or UNO logic is
+added. The UNO remains responsible for its existing output ramp, and neutral
+or STOP bypasses the analog send throttle as before. If the optional
+[gyro assistance](docs/manual-heading-assist.md) is enabled, Arcade sends
+the existing G flag only for an explicitly straight forward/backward input
+(zero horizontal component after the circular dead zone). Any nonzero turn
+omits the flag on the next normally paced target, even if both PWMs round
+to the same value. The actual tracked chassis response still requires an
+owner hardware check.
 
 Standard DualShock button mapping: **Square/B3 is index 2** (Center); Triangle
 (index 3) stops immediately; Circle and Options are STOP aliases; Cross takes
