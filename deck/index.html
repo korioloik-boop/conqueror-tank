@@ -43,15 +43,14 @@ header { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bott
 #displayFps {color:var(--accent);}
 #diagDetail { margin-top:7px;font-size:10px;color:var(--dim); }
 #diagDetail pre {margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere; }
-#mouseState {top:18px;right:18px;padding:8px 12px;max-width:45%;font-size:12px;color:var(--ink);}
+#mouseState {top:18px;left:50%;transform:translateX(-50%);padding:8px 12px;max-width:45%;font-size:12px;color:var(--ink);}
 #mouseState small {display:block;color:var(--dim);}
-#ori {position:absolute;bottom:35px;left:50%;transform:translateX(-50%);z-index:2;display:grid;justify-items:center;gap:7px;width:202px;}
-#ori svg {width:100%;height:auto;}
-.speedGauge {width:100%;padding:5px 8px;background:#0b1720e6;border:1px solid #61798682;border-radius:8px;display:grid;gap:3px;}
-.speedGauge small {font-size:9px;color:#b8cbd3;letter-spacing:.07em;text-transform:uppercase;text-align:center;}
-.speedTrack {height:7px;position:relative;background:linear-gradient(90deg,#61dbaa 0%,#d1d46c 52%,#eba15b 75%,#e96866 100%);border-radius:3px;overflow:hidden;}
-#speedFill {position:absolute;right:0;height:100%;width:100%;background:#354550;}
-.speedTrack::after {position:absolute;inset:0;content:"";background:repeating-linear-gradient(90deg,transparent 0,transparent calc(10% - 2px),#0b1720 0,#0b1720 10%);}
+#ori {position:absolute;top:14px;right:14px;z-index:2;display:flex;align-items:center;gap:6px;pointer-events:none;}
+#ori svg {width:112px;height:auto;display:block;}
+/* The dark mask shrinks from the top, so the lit segments grow upward. */
+.speedGauge {width:11px;height:104px;position:relative;overflow:hidden;border:1px solid #0b1720;border-radius:4px;background:linear-gradient(0deg,#61dbaa 0%,#d1d46c 52%,#eba15b 75%,#e96866 100%);}
+#speedFill {position:absolute;top:0;width:100%;height:100%;background:#354550;}
+.speedGauge::after {position:absolute;inset:0;content:"";background:repeating-linear-gradient(0deg,transparent 0,transparent calc(10% - 2px),#0b1720 0,#0b1720 10%);}
 body[data-profile=gamepad] #speedControls {display:none;}
 #centerbtn {color:var(--accent);border-color:#6ebbae;font-weight:650;background:#102732;padding:8px 18px;}
 .videoBottom {position:absolute;bottom:14px;left:14px;right:14px;display:flex;justify-content:space-between;align-items:end;pointer-events:none;z-index:3;}
@@ -100,7 +99,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
   button,select {padding:8px 10px;}
   .profile button {padding:6px 8px;font-size:12px;}
   #feedwrap {height:auto;aspect-ratio:4/3;min-height:245px;max-height:57dvh;border-radius:12px;}
-  #ori {width:110px;bottom:26px;}
+  #ori {top:6px;right:6px;gap:4px;}#ori svg {width:76px;}.speedGauge {width:9px;height:70px;}
   #centerbtn {padding:5px 11px;font-size:12px;}
   #videoDiag {top:7px;left:7px;padding:7px 8px;font-size:10px;}
   #videoDiag dt {font-size:10px;}#videoDiag dd.fps {font-size:15px;}#videoDiag dd {font-size:11px;}
@@ -117,7 +116,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
   #feedwrap {height:calc(100dvh - 88px);min-height:190px;max-height:none;aspect-ratio:auto;}
   body[data-profile=touch] main {display:grid;grid-template-columns:minmax(0,1fr) min(39vw,260px);gap:7px;align-items:start;}
   body[data-profile=touch] #extras {max-height:calc(100dvh - 86px);overflow:auto;}
-  #ori {width:108px;bottom:28px;}
+  #ori {top:6px;right:6px;gap:4px;}#ori svg {width:76px;}.speedGauge {width:9px;height:70px;}
 }
 </style>
 </head>
@@ -150,36 +149,20 @@ input[type=range] {width:100%;accent-color:var(--accent);}
     <details id="diagDetail"><summary>Viewer counts and memory detail</summary><pre id="diagMore"></pre></details>
   </aside>
   <div class="overlay" id="mouseState">Mouse camera: OFF<small>Fullscreen + click video to enable</small></div>
-  <div id="ori"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 214" role="img" aria-label="Last requested camera position or direction, not feedback">
-  <rect x="2" y="2" width="276" height="210" rx="18" fill="#0c1721" fill-opacity=".85" stroke="#8aa5b7" stroke-opacity=".45"/>
-  <text x="18" y="21" fill="#aebfca" font-family="sans-serif" font-size="10" font-weight="600" letter-spacing="1">CAMERA REQUEST · NOT FEEDBACK</text>
-  <g id="robot-outline">
-  <path d="M77 50 L93 43 H187 L203 50 V185 H185 L176 180 H104 L95 185 H77Z" fill="#d73550" fill-opacity=".19" stroke="#e9a1a7" stroke-width="2.2" stroke-linejoin="round"/>
-  <path d="M78 64 H202" stroke="#e9a1a7" stroke-opacity=".7" stroke-width="1.2"/>
-  <rect x="43" y="34" width="29" height="147" rx="8" fill="#09131b" stroke="#d7e3ea" stroke-width="2"/>
-  <rect x="208" y="34" width="29" height="147" rx="8" fill="#09131b" stroke="#d7e3ea" stroke-width="2"/>
-  <path d="M57.5 39V176 M222.5 39V176" stroke="#7c9aa9" stroke-width="1"/>
-  <g stroke="#8aa2af" stroke-width="1.1" opacity=".8"><path d="M46 44h23m142 0h23"/><path d="M46 55h23m142 0h23"/><path d="M46 66h23m142 0h23"/><path d="M46 77h23m142 0h23"/><path d="M46 88h23m142 0h23"/><path d="M46 99h23m142 0h23"/><path d="M46 110h23m142 0h23"/><path d="M46 121h23m142 0h23"/><path d="M46 132h23m142 0h23"/><path d="M46 143h23m142 0h23"/><path d="M46 154h23m142 0h23"/><path d="M46 165h23m142 0h23"/><path d="M46 176h23m142 0h23"/></g>
-  <g stroke="#e9a1a7" stroke-width="1.8" opacity=".6" stroke-linecap="round">
-  <path d="M98 82v20 M111 82v20 M169 82v20 M182 82v20 M96 117v48 M109 117v48 M171 117v48 M184 117v48 M128 140h24 M128 172h24"/>
-  <rect x="131" y="151" width="18" height="11" rx="2" fill="none"/>
-  </g>
-  <path d="M140 47V180" stroke="#cfdce3" stroke-dasharray="3 5" stroke-opacity=".32"/>
-  <circle cx="140" cy="78" r="17" fill="#101e27" stroke="#647d8e" stroke-width="1.5"/>
-</g>
-<g id="camera-heading" transform="rotate(0 140 78)">
-  <path d="M140 78 115 24 Q140 12 165 24Z" fill="#6ee7d2" opacity=".16" stroke="#6ee7d2" stroke-opacity=".65" stroke-width="1.5"/>
-  <path d="M140 78V25" stroke="#8bf5df" stroke-width="2.3" stroke-linecap="round"/>
-  <path d="M134 30 140 22 146 30" fill="none" stroke="#8bf5df" stroke-width="2.2" stroke-linejoin="round"/>
-  <rect x="128" y="68" width="24" height="20" rx="3" fill="#233c47" stroke="#a8f4e3" stroke-width="2"/>
-  <rect x="134" y="64" width="12" height="6" rx="2" fill="#8bf5df"/>
-</g>
-  <text x="18" y="201" fill="#98aab6" font-family="sans-serif" font-size="10">PAN</text><text x="48" y="201" fill="#8bf5df" font-family="sans-serif" font-size="12" font-weight="bold" id="panRead">--</text>
-  <text x="190" y="201" fill="#98aab6" font-family="sans-serif" font-size="10">TILT</text><text x="224" y="201" fill="#8bf5df" font-family="sans-serif" font-size="12" font-weight="bold" id="tiltRead">--</text>
-</svg><div class="speedGauge" id="speedGauge" role="meter" aria-valuemin="0" aria-valuemax="100">
-      <small id="speedLabel">Selected speed cap</small><div class="speedTrack"><div id="speedFill"></div></div></div>
-    <button id="centerbtn">Center · 90°</button></div>
+  <div id="ori">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="-54 -54 108 108" role="img" aria-label="Last requested camera pan or direction, not feedback">
+      <circle r="52" fill="#0b1720" fill-opacity=".78" stroke="#61798a" stroke-width="1.5"/>
+      <path d="M-46 0A46 46 0 0 1 46 0" fill="none" stroke="#8aa2af" stroke-width="3" stroke-dasharray="1.5 10.54"/>
+      <g transform="translate(0 3)">
+        <g fill="#0b1720" stroke="#dce8ee" stroke-width="1.9" stroke-linejoin="round"><rect x="-20" y="-19" width="9" height="48" rx="3.5"/><rect x="11" y="-19" width="9" height="48" rx="3.5"/><rect x="-11" y="-14" width="22" height="39" rx="3.5"/></g>
+        <g id="camera-heading" transform="rotate(0)"><path d="M0 0L-13 -31Q0 -38 13 -31Z" fill="#6ee7d2" fill-opacity=".45" stroke="#8bf5df" stroke-width="1.9" stroke-linejoin="round"/><circle r="5" fill="#8bf5df"/></g>
+      </g>
+      <g fill="none" stroke="#8bf5df" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path id="panLeft" d="M-31 8l-7 7 7 7" opacity="0"/><path id="panRight" d="M31 8l7 7-7 7" opacity="0"/></g>
+    </svg>
+    <div class="speedGauge" id="speedGauge" role="meter" aria-valuemin="0" aria-valuemax="100"><div id="speedFill"></div></div>
+  </div>
   <div class="videoBottom"><div><span id="videoStatus" class="bad" role="status">VIDEO WAITING</span><span id="padlamp">PAD —</span></div>
+    <button id="centerbtn">Center</button>
     <div><button id="vidreload" title="Reconnect video">↻</button> <button id="snapbtn">Snapshot</button></div></div>
 </section>
 <details id="extras">
@@ -713,12 +696,12 @@ const MOUSE_INTENT_MS=180, MOUSE_THRESHOLD=2;
 const clamp=(axis,val)=>Math.min(limits[axis][1],Math.max(limits[axis][0],Math.round(val)));
 function drawTarget() {
   panEl.value=180-panVal; tiltEl.value=180-tiltVal;
-  $("camera-heading").setAttribute("transform",`rotate(${90-panVal} 140 78)`);
+  $("camera-heading").setAttribute("transform",`rotate(${90-panVal})`);
   $("camera-heading").style.opacity=panKnown?"1":"0.4";
-  // Device angles are mirrored in the top-view display; tilt up is positive.
-  $("centerbtn").textContent=panKnown&&tiltKnown?"Center · 90°":"Set center · 90°";
-  metricText("panRead",cameraIntent.pan>0?"←":cameraIntent.pan<0?"→":panKnown?(90-panVal)+"°":"—");
-  metricText("tiltRead",cameraIntent.tilt<0?"↑":cameraIntent.tilt>0?"↓":tiltKnown?(90-tiltVal)+"°":"—");
+  // Device angles are mirrored in the top-view display. Tilt is not shown.
+  $("centerbtn").textContent=panKnown&&tiltKnown?"Center":"Set center";
+  $("panLeft").setAttribute("opacity",cameraIntent.pan>0?"1":"0");
+  $("panRight").setAttribute("opacity",cameraIntent.pan<0?"1":"0");
 }
 function invalidateTarget() { panKnown=tiltKnown=false;panVal=tiltVal=90;drawTarget(); }
 function releaseCamera() {
@@ -1092,11 +1075,10 @@ let activeDirection=9,lastGpDriveAt=-Infinity,gpCommand=0,selectedCap=50,lastWhe
 function capPWM(){return Math.round(selectedCap*255/100);}
 function renderSpeed(){
   const gamepad=profile==="gamepad",value=gamepad?Math.round(gpCommand*100/255):selectedCap;
-  metricText("speedLabel",gamepad?"Commanded stick output":"Selected speed cap");
   const gauge=$("speedGauge");
   gauge.setAttribute("aria-label",gamepad?"Commanded drive PWM, not measured speed":"Selected drive PWM cap, not measured speed");
   gauge.setAttribute("aria-valuenow",String(value));
-  $("speedFill").style.width=(100-value)+"%";
+  $("speedFill").style.height=(100-value)+"%";
 }
 function changeCap(delta){
   if(profile==="gamepad")return;

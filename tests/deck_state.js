@@ -291,13 +291,15 @@ document.documentElement.requestFullscreen();
 element("feed").requestPointerLock=()=>{document.pointerLockElement=element("feed");events.get("pointerlockchange")();};
 element("feed").onclick();
 assert.equal(run("locked()"),true);
-assert.equal(wheel(-1),true);assert.equal(run("selectedCap"),70);
+assert.equal(wheel(-1),true);assert.equal(run("selectedCap"),70);assert.equal(element("speedFill").style.height,"30%");
 key("ArrowUp","ArrowUp");tick(150);look(0,-1);
-assert.equal(run("tiltKnown"),false);assert.equal(element("tiltRead").textContent,"↑");
+assert.equal(run("tiltKnown"),false);
+assert.equal(element("panLeft").attrs.opacity,"0");assert.equal(element("panRight").attrs.opacity,"0"); // tilt has no indicator
 key("ArrowUp","ArrowUp",true);look(0,0); // immediate all-axis release
-expectNoSend(()=>tick(150));assert.equal(element("tiltRead").textContent,"—");
+expectNoSend(()=>tick(150));assert.equal(run("tiltKnown"),false);
 run('centerCamera()');
 element("feed").mousemove({movementX:3,movementY:0});tick(150);look(-1,0);
+assert.equal(element("panLeft").attrs.opacity,"0");assert.equal(element("panRight").attrs.opacity,"1");
 assert.deepEqual(Array.from(run('[panKnown,tiltKnown]')),[false,true]); // tilt still goes to Center
 run('centerCamera()');assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
 element("feed").mousemove({movementX:900,movementY:0});tick(150);look(-1,0);
