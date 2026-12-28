@@ -17,3 +17,7 @@
 // traffic for this long (a wedged WiFi/LWIP stack the loop WDT would miss).
 #define WDT_TIMEOUT_MS 15000
 #define NET_STALL_MS   20000
+// An HTTP server that did not start is retried at this interval. If this many
+// retries fail, the board restarts once.
+#define SERVER_RETRY_MS 5000
+#define SERVER_RETRIES_BEFORE_RESTART 6

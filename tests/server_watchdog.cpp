@@ -146,7 +146,7 @@ void scheduledInterleaving() {
 
 int main() {
   boundaries(); sendTimeout(); networkLifecycle(); generationsAndCaptureErrors(); scheduledInterleaving();
-  for (auto r : {Reason::capture_timeout, Reason::send_timeout, Reason::camera_errors, Reason::net_timeout}) {
+  for (auto r : {Reason::capture_timeout, Reason::send_timeout, Reason::camera_errors, Reason::net_timeout, Reason::server_start}) {
     assert(decode(encode(r), true) == r && decode(encode(r), false) == Reason::none);
   }
   assert(decode(0xffffffffu, true) == Reason::none && decode(0u, true) == Reason::none);

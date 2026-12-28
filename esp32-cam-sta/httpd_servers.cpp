@@ -38,6 +38,9 @@ static std::atomic<bool> camera_ready{false};
 static std::atomic<uint32_t> frame_seq{0};
 static SemaphoreHandle_t camera_mux = nullptr;
 static uint32_t last_init_attempt = 0;
+static bool servers_ready = false;  // loop task only
+static uint32_t last_server_attempt = 0;
+static std::atomic<uint32_t> server_retries{0};
 
 static bool camera_lock() {
   return camera_ready.load() && xSemaphoreTake(camera_mux, pdMS_TO_TICKS(150)) == pdTRUE;
@@ -193,15 +196,16 @@ static esp_err_t health_handler(httpd_req_t *req) {
   if (!authorized(req)) return ESP_OK;
   HttpPermit permit(req); if(!permit.token)return session_conflict(req);
   const auto h = watch.health();
-  char out[384];
+  char out[448];
   snprintf(out, sizeof(out),
       "{\"camera_ready\":%s,\"stream_active\":%s,\"capture_age_ms\":%lu,"
       "\"send_age_ms\":%lu,\"frames\":%lu,\"capture_errors\":%lu,\"free_heap\":%u,"
-      "\"ws_clients\":%u,\"ws_rx_age_ms\":%lu,\"last_watchdog_reset\":\"%s\"}",
+      "\"ws_clients\":%u,\"ws_rx_age_ms\":%lu,\"last_watchdog_reset\":\"%s\",\"server_retries\":%lu}",
       camera_ready.load() ? "true" : "false", h.stream_active ? "true" : "false",
       (unsigned long)h.capture_age_ms, (unsigned long)h.send_age_ms,
       (unsigned long)frame_seq.load(), (unsigned long)h.capture_errors, (unsigned)ESP.getFreeHeap(),
-      h.clients, (unsigned long)h.control_age_ms, wd::name(previous_watchdog));
+      h.clients, (unsigned long)h.control_age_ms, wd::name(previous_watchdog),
+      (unsigned long)server_retries.load());
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return served(httpd_resp_sendstr(req, out));
@@ -294,7 +298,7 @@ static esp_err_t stream_handler(httpd_req_t *req) {
   return result; // close on broken pipe or camera failure, not a half-open chunked stream
 }
 
-static httpd_handle_t ws_hd = NULL;
+static std::atomic<httpd_handle_t> ws_hd{nullptr}; // read by the network worker
 int ws_client_count() { return watch.health().clients; }
 
 static esp_err_t ws_status(httpd_req_t* req,const char* text){
@@ -431,27 +435,33 @@ void ws_network_pump(){
   }
 }
 
-void servers_watchdog() {
-  const uint32_t now = millis();
-  // Invalidate idle control even if the network writer is stalled; the
-  // worker posts the generation-checked actual shutdown independently.
-  if(const auto requested=network_transport::webCloseRequested()){
-    session.requestWebClose(requested);network_transport::closed(requested);
+// Start one server with all its routes, or leave nothing behind. The handle is
+// published last: the network worker must never see a half-built server.
+template<class Handle, unsigned N>
+static bool start_server(const char* name, Handle& slot, const httpd_config_t& cfg,
+                         const httpd_uri_t (&uris)[N], esp_err_t (*more)(httpd_handle_t) = nullptr) {
+  if (slot) return true;
+  httpd_handle_t hd = nullptr;
+  esp_err_t result = httpd_start(&hd, &cfg);
+  if (result == ESP_OK) {
+    for (const auto& u : uris)
+      if (result == ESP_OK) result = httpd_register_uri_handler(hd, &u);
+    if (result == ESP_OK && more) result = more(hd);
+    if (result == ESP_OK) { slot = hd; return true; }
+    httpd_stop(hd);
   }
-  if(const auto expired=session.expireControl(6000))network_transport::closed(expired);
-  if (!camera_ready.load() && now - last_init_attempt >= 5000) {
-    last_init_attempt = now;
-    camera_ready.store(camera_init());
-  }
-  const auto reason = watch.poll(FRAME_STALL_MS, NET_STALL_MS);
-  if (reason != wd::Reason::none) {
-    restart_marker = wd::encode(reason);
-    Serial.printf("server watchdog: %s, restarting\n", wd::name(reason));
-    ESP.restart();
-  }
+  Serial.printf("HTTP server %s did not start: error 0x%x\n", name, (unsigned)result);
+  return false;
 }
 
-void servers_init() {
+static httpd_uri_t route(const char* uri, esp_err_t (*handler)(httpd_req_t*), bool websocket = false) {
+  httpd_uri_t u = {};
+  u.uri = uri; u.method = HTTP_GET; u.handler = handler; u.is_websocket = websocket;
+  return u;
+}
+
+// Starts only the servers that are not running yet.
+static bool start_missing_servers() {
   // LWIP has only CONFIG_LWIP_MAX_SOCKETS (16) total. Three servers at the
   // default max_open_sockets (7 each) oversubscribe it, which starves new
   // connections and makes the WS handshake time out intermittently. Cap each
@@ -467,38 +477,66 @@ void servers_init() {
   cfg.max_uri_handlers = 12;  // control, diagnostics and the isolated Wi-Fi setup pages
   cfg.ctrl_port = 32768;
   cfg.max_open_sockets = 3;  // deck + capture + control, all short-lived
-  if (httpd_start(&web_hd, &cfg) == ESP_OK) {
-    httpd_uri_t u = {};
-    u.method = HTTP_GET;
-    u.uri = "/video-diag"; u.handler = video_diag_handler; httpd_register_uri_handler(web_hd, &u);
-    u.uri = "/";        u.handler = index_handler;   httpd_register_uri_handler(web_hd, &u);
-    u.uri = "/capture"; u.handler = capture_handler; httpd_register_uri_handler(web_hd, &u);
-    u.uri = "/control"; u.handler = control_handler; httpd_register_uri_handler(web_hd, &u);
-    u.uri = "/health";  u.handler = health_handler;  httpd_register_uri_handler(web_hd, &u);
-    u.uri = "/dispatch";u.handler = dispatch_handler;httpd_register_uri_handler(web_hd,&u);
-    wifi_setup_register(web_hd);
-  }
+  const httpd_uri_t web[] = {
+    route("/video-diag", video_diag_handler), route("/", index_handler),
+    route("/capture", capture_handler), route("/control", control_handler),
+    route("/health", health_handler), route("/dispatch", dispatch_handler)};
+  bool ok = start_server("web", web_hd, cfg, web, wifi_setup_register);
+
   // Never evict the admitted stream or control socket for an extra client.
   cfg.lru_purge_enable=false;
   cfg.server_port = STREAM_PORT;
   cfg.ctrl_port = 32769;
   cfg.max_open_sockets = 2;  // one long-lived MJPEG viewer + a spare
-  if (httpd_start(&stream_hd, &cfg) == ESP_OK) {
-    httpd_uri_t u = {};
-    u.method = HTTP_GET;
-    u.uri = "/stream"; u.handler = stream_handler; httpd_register_uri_handler(stream_hd, &u);
-  }
+  const httpd_uri_t video[] = {route("/stream", stream_handler)};
+  ok = start_server("stream", stream_hd, cfg, video) && ok;
+
   cfg.server_port = WS_PORT;
   cfg.ctrl_port = 32770;
   cfg.max_open_sockets = 4;  // matches the watchdog client table
   cfg.close_fn = ws_close_fn;
-  if (httpd_start(&ws_hd, &cfg) == ESP_OK) {
-    httpd_uri_t u = {};
-    u.method = HTTP_GET;
-    u.uri = "/ws";
-    u.handler = ws_handler;
-    u.is_websocket = true;
-    httpd_register_uri_handler(ws_hd, &u);
+  const httpd_uri_t control[] = {route("/ws", ws_handler, true)};
+  return start_server("control", ws_hd, cfg, control) && ok;
+}
+
+void servers_init() {
+  last_server_attempt = millis();
+  servers_ready = start_missing_servers();
+}
+
+static void retry_servers(uint32_t now) {
+  if (servers_ready || now - last_server_attempt < SERVER_RETRY_MS) return;
+  last_server_attempt = now;
+  if (server_retries.load() != UINT32_MAX) ++server_retries;
+  servers_ready = start_missing_servers();
+  if (servers_ready) { Serial.println("HTTP servers recovered"); return; }
+  // When its task cannot be created, ESP-IDF 5.4 leaves the server's sockets
+  // open, so its port stays taken until a restart. Restart once at most, and
+  // never under an operator: a partly working robot beats a reboot loop.
+  if (server_retries.load() < SERVER_RETRIES_BEFORE_RESTART || previous_watchdog == wd::Reason::server_start ||
+      watch.health().clients || session.legacyToken()) return;
+  restart_marker = wd::encode(wd::Reason::server_start);
+  Serial.printf("server watchdog: %s, restarting\n", wd::name(wd::Reason::server_start));
+  ESP.restart();
+}
+
+void servers_watchdog() {
+  const uint32_t now = millis();
+  // Invalidate idle control even if the network writer is stalled; the
+  // worker posts the generation-checked actual shutdown independently.
+  if(const auto requested=network_transport::webCloseRequested()){
+    session.requestWebClose(requested);network_transport::closed(requested);
   }
-  if (!web_hd || !stream_hd || !ws_hd) Serial.println("HTTP startup failed; check socket budget");
+  if(const auto expired=session.expireControl(6000))network_transport::closed(expired);
+  if (!camera_ready.load() && now - last_init_attempt >= 5000) {
+    last_init_attempt = now;
+    camera_ready.store(camera_init());
+  }
+  retry_servers(now);
+  const auto reason = watch.poll(FRAME_STALL_MS, NET_STALL_MS);
+  if (reason != wd::Reason::none) {
+    restart_marker = wd::encode(reason);
+    Serial.printf("server watchdog: %s, restarting\n", wd::name(reason));
+    ESP.restart();
+  }
 }

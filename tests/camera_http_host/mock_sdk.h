@@ -34,7 +34,8 @@ void xSemaphoreGive(SemaphoreHandle_t);
 #define RTC_NOINIT_ATTR
 #define PROGMEM
 constexpr int ESP_RST_POWERON = 1, ESP_RST_SW = 3;
-inline int esp_reset_reason() { return ESP_RST_POWERON; }
+extern int reset_reason;
+inline int esp_reset_reason() { return reset_reason; }
 bool psramFound();
 struct Board { int restarts = 0; void restart() { ++restarts; } unsigned getFreeHeap() { return 1000; } };
 extern Board ESP;
@@ -117,6 +118,7 @@ inline httpd_config_t HTTPD_DEFAULT_CONFIG() { return {false, 5, 5, 80, 8, 32768
 struct MockServer { httpd_config_t config; std::map<std::string, httpd_uri_t> uris; };
 struct httpd_ws_frame_t { bool final; int type; uint8_t* payload; size_t len; };
 esp_err_t httpd_start(httpd_handle_t*, const httpd_config_t*);
+esp_err_t httpd_stop(httpd_handle_t);
 esp_err_t httpd_register_uri_handler(httpd_handle_t, const httpd_uri_t*);
 esp_err_t httpd_req_get_url_query_str(httpd_req_t*, char*, size_t);
 esp_err_t httpd_query_key_value(const char* q, const char* key, char* out, size_t n);
