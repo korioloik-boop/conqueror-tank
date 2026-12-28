@@ -40,9 +40,9 @@ async def main():
     try:
       await s.prepare(r)
       while device.owns(lease):
-        with _lock:_counts["captured"]+=1
-        await s.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"%len(image)+image)
-        with _lock:_counts["sent"]+=1
+        with _lock:_counts["captured"]+=1;number=_counts["captured"]
+        await s.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\nX-Frame-Sequence: %d\r\n\r\n"%(len(image),number)+image)
+        with _lock:_counts["sent"]+=1;_counts["last_sent_seq"]=number
         await asyncio.sleep(.1)
     except (ConnectionResetError,asyncio.CancelledError):pass
     finally:device.end_stream(lease)
@@ -127,6 +127,7 @@ async def main():
           await call("Page.bringToFront")
           await until("typeof canPilot==='function' && canPilot()")
           await until("document.getElementById('captureFps').textContent.endsWith('fps')")
+          await until("/Last picture #\\d+ · camera sent #\\d+/.test(diagMore.textContent)")
           print("browser video/diagnostics",await ev("[captureFps.textContent,sendFps.textContent,rxFps.textContent,displayFps.textContent]"),flush=True)
           start=len(commands)
           await click("#centerbtn");await asyncio.sleep(.2)

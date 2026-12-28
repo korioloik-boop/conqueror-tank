@@ -141,11 +141,15 @@ class Stream(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.end_headers()
             while admitted(sid):
-                with _lock: _counts["captured"] += 1
+                with _lock:
+                    _counts["captured"] += 1
+                    seq = _counts["captured"]
                 self.wfile.write(b"\r\n--frame\r\nContent-Type: image/jpeg\r\n"
-                                 b"Content-Length: %d\r\n\r\n" % len(FRAME))
+                                 b"Content-Length: %d\r\nX-Frame-Sequence: %d\r\n\r\n" % (len(FRAME), seq))
                 self.wfile.write(FRAME)
-                with _lock: _counts["sent"] += 1
+                with _lock:
+                    _counts["sent"] += 1
+                    _counts["last_sent_seq"] = seq
                 time.sleep(0.2)
         except (BrokenPipeError, ConnectionResetError):
             with _lock: _counts["send_fail"] += 1
