@@ -25,9 +25,9 @@ typedef struct {
 static pulse_t pan, tilt;
 static struct {
     avr_cycle_count_t rise, last_rise;
-    unsigned frames, bits, black_frames;
+    unsigned frames, bits, black_frames, during_pulse;
     uint32_t shift, pixel;
-    int high;
+    int high, touched;
 } led;
 
 static void adc_trigger(avr_irq_t *irq, uint32_t value, void *arg) {
@@ -53,11 +53,13 @@ static void led_irq(avr_irq_t *irq, uint32_t value, void *arg) {
     (void)irq; (void)arg;
     int high=value&1;
     if(high==led.high) return;
+    if(pan.high || tilt.high) led.touched=1;
     if(high) {
         // WS2812 frame latch gap is far longer than any within-pixel bit.
         if(a->cycle-led.last_rise>800 || !led.last_rise) {
             led.bits=0;
             led.shift=0;
+            led.touched=pan.high || tilt.high;
         }
         led.rise=led.last_rise=a->cycle;
     } else if(led.high && led.bits<24) {
@@ -67,6 +69,7 @@ static void led_irq(avr_irq_t *irq, uint32_t value, void *arg) {
         if(++led.bits==24) {
             led.pixel=led.shift;
             ++led.frames;
+            led.during_pulse+=led.touched;
             if(!led.pixel) ++led.black_frames;
         }
     }
@@ -112,10 +115,12 @@ int main(int argc,char **argv) {
     avr_irq_register_notify(avr_io_getirq(a,AVR_IOCTL_IOPORT_GETIRQ('B'),IOPORT_IRQ_PIN2),pulse_irq,&pan);
     avr_irq_register_notify(avr_io_getirq(a,AVR_IOCTL_IOPORT_GETIRQ('B'),IOPORT_IRQ_PIN3),pulse_irq,&tilt);
     run_ms(2500);
+    led.during_pulse=0;
     unsigned before=led.frames, pan_before=pan.count, tilt_before=tilt.count;
     pan.min=tilt.min=UINT_MAX; pan.max=tilt.max=0;
     run_ms(1000);
     unsigned idle=led.frames-before;
+    printf("idle 1000 ms: LED transfers during a servo pulse=%u\n",led.during_pulse);
     printf("idle 1000 ms: LED frames=%u pan pulses=%u (%u..%u us) tilt pulses=%u (%u..%u us)\n",
            idle,pan.count-pan_before,pan.min,pan.max,tilt.count-tilt_before,tilt.min,tilt.max);
     check("chassis remains idle",stopped());
@@ -144,6 +149,7 @@ int main(int argc,char **argv) {
     send("{\"N\":100}");
     before=led.frames;run_ms(400);
     check("standby stop resumes breathing and stays motionless",led.frames>before && led.frames-before<=15 && stopped());
+    check("no LED transfer overlaps a servo pulse",led.during_pulse==0);
     avr_terminate(a);
     return 0;
 }

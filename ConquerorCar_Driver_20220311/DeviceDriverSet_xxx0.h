@@ -157,6 +157,7 @@ public:
   void DeviceDriverSet_Servo_manual(int8_t pan, int8_t tilt);
   void DeviceDriverSet_Servo_stopDirectional();
   void DeviceDriverSet_Servo_Update();
+  static bool DeviceDriverSet_Servo_betweenPulses();
 
 private:
 #define PIN_Servo_z 10
