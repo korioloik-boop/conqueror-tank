@@ -248,11 +248,18 @@ const textDecoder = new TextDecoder();
 // Viewer counters are cheap, but only collect/render observations and poll
 // device diagnostics while the operator opens the optional panel.
 const vd = {rx:0, decoded:0, presented:0, busy:0, invalid:0, errors:0,
-  pending:false, epoch:0, rxAt:0, ages:[0,0,0,0,0,0]};
+  pending:false, epoch:0, rxAt:0, ages:[0,0,0,0,0,0], seq:null, missed:0};
 const panel = document.getElementById("videoDiag");
 const $ = id => document.getElementById(id);
 let diagEnabled = false, diagEpoch = 0, diagAbort = null, diagPrevious = null, viewerPrevious = null;
 const metricText = (id, value) => { $(id).textContent = value; };
+// The camera numbers every picture it sends. A gap inside one video connection
+// is a picture lost before this tab, e.g. replaced in the proxy's one-slot
+// queue. A number that does not advance means that the camera restarted.
+function observeSequence(seq) {
+  if (vd.seq !== null && seq > vd.seq) vd.missed += seq-vd.seq-1;
+  vd.seq = seq ?? null;
+}
 function observePresentation(epoch, rxAt) {
   if (!diagEnabled || document.hidden) return;
   vd.epoch = epoch; vd.rxAt = rxAt;
@@ -273,7 +280,7 @@ function setDiagnostics(open) {
   diagEnabled = open; ++diagEpoch; panel.hidden = !open;
   $("diagToggle").setAttribute("aria-pressed", String(open));
   if (diagAbort) diagAbort.abort();
-  diagPrevious = null; viewerPrevious = null;
+  diagPrevious = null; viewerPrevious = null; vd.seq = null;
   clearDeviceDiag(); metricText("rxFps","—"); metricText("displayFps","—");
   if (open) updateDiagnostics(diagEpoch);
 }
@@ -316,7 +323,8 @@ function viewerSample() {
   metricText("diagLink",d?.simulated?"Mock stream":!wsUp?"Control down":
     n?.rx_age_ms>=0?(n.rx_age_ms<2500?"Control live":"Control stale"):"WS up · RX unknown");
   metricText("diagMore", `RX ${vd.rx} · decoded ${vd.decoded} · display opportunities ${vd.presented}
-Busy drops ${vd.busy} · invalid ${vd.invalid} · decode errors ${vd.errors}
+Last picture ${vd.seq===null?"—":"#"+vd.seq} · camera sent ${Number.isFinite(d?.last_sent_seq)?"#"+d.last_sent_seq:"—"}
+Lost before viewer ${vd.missed} · busy drops ${vd.busy} · invalid ${vd.invalid} · decode errors ${vd.errors}
 RX→render age bins: ${vd.ages.join("/")}
 `+(d?`Capture errors ${d.capture_fail} · send errors ${d.send_fail}
 Internal min / largest ${memoryLabel(d.internal?.min_free_bytes)} / ${memoryLabel(d.internal?.largest_free_bytes)}
@@ -351,9 +359,9 @@ function videoState(ok, label) {
   videoStatus.className = ok ? "ok" : "bad";
   feed.classList.toggle("stale", !ok);
 }
-function displayFrame(bytes, epoch) {
+function displayFrame(bytes, epoch, seq) {
   if (epoch !== videoEpoch) return;
-  if (diagEnabled) vd.rx++;
+  if (diagEnabled) { vd.rx++; observeSequence(seq); }
   if (imageBusy) { if (diagEnabled) vd.busy++; return; }
   if (bytes[0] !== 255 || bytes[1] !== 216 || bytes.at(-2) !== 255 || bytes.at(-1) !== 217) { if (diagEnabled) vd.invalid++; return; }
   const rxAt = diagEnabled ? performance.now() : 0;
@@ -372,11 +380,38 @@ function displayFrame(bytes, epoch) {
   feed.onerror = () => { if (epoch === videoEpoch) { imageBusy = false; if (diagEnabled) vd.errors++; } };
   feed.src = url;
 }
-function headerEnd(buf) {
-  for (let i=0; i+3<buf.length; i++) {
-    if (buf[i]===13 && buf[i+1]===10 && buf[i+2]===13 && buf[i+3]===10) return i;
+// Incremental reader for Content-Length MJPEG parts. Header bytes go to a small
+// fixed buffer and picture bytes straight into one array of the announced
+// length, so each byte is copied once however the network fragments the stream.
+class MjpegParser {
+  constructor() { this.head = new Uint8Array(MAX_HEAD+4); this.headLength = 0; this.frame = null; this.filled = 0; this.seq = null; }
+  push(chunk, onFrame) {
+    let at = 0;
+    while (at < chunk.length) {
+      if (!this.frame) {
+        const head = this.head, byte = head[this.headLength++] = chunk[at++], n = this.headLength;
+        if (byte===10 && n>=4 && head[n-2]===13 && head[n-3]===10 && head[n-4]===13) this.startFrame();
+        else if (n === head.length) throw new Error("video header limit");
+        continue;
+      }
+      const part = chunk.subarray(at, at+this.frame.length-this.filled);
+      this.frame.set(part, this.filled);
+      this.filled += part.length; at += part.length;
+      if (this.filled === this.frame.length) {
+        const frame = this.frame;
+        this.frame = null; this.headLength = 0;
+        onFrame(frame, this.seq);
+      }
+    }
   }
-  return -1;
+  startFrame() {
+    const text = textDecoder.decode(this.head.subarray(0, this.headLength-4));
+    const length = /(?:^|\r\n)Content-Length:\s*(\d+)/i.exec(text), seq = /(?:^|\r\n)X-Frame-Sequence:\s*(\d+)/i.exec(text);
+    const need = length ? Number(length[1]) : -1;
+    if (!Number.isInteger(need) || need < 4 || need > MAX_FRAME) throw new Error("invalid frame length");
+    this.seq = seq ? Number(seq[1]) : null;
+    this.frame = new Uint8Array(need); this.filled = 0;
+  }
 }
 async function loadStream() {
   if(!wsUp)return;
@@ -384,37 +419,18 @@ async function loadStream() {
   if (videoAbort) videoAbort.abort();
   const controller = new AbortController();
   videoAbort = controller; openedAt = performance.now(); lastDecoded = 0;
-  imageBusy = false;
+  imageBusy = false; vd.seq = null;
   videoState(false, "VIDEO CONNECTING");
   let reader;
   try {
     const response = await fetch(streamUrl, {cache:"no-store", signal:controller.signal});
     if (!response.ok || !response.body) throw new Error("video unavailable");
     reader = response.body.getReader();
-    let pending = new Uint8Array(0), need = -1;
+    const parser = new MjpegParser(), onFrame = (bytes, seq) => displayFrame(bytes, epoch, seq);
     while (epoch === videoEpoch) {
       const {value, done} = await reader.read();
       if (done) throw new Error("video ended");
-      const next = new Uint8Array(pending.length+value.length);
-      next.set(pending); next.set(value, pending.length); pending = next;
-      if (pending.length > MAX_FRAME + MAX_HEAD + 65536) throw new Error("video buffer limit");
-      while (true) {
-        if (need < 0) {
-          const i = headerEnd(pending);
-          if (i < 0) {
-            if (pending.length > MAX_HEAD) throw new Error("video header limit");
-            break;
-          }
-          if (i > MAX_HEAD) throw new Error("video header limit");
-          const m = /(?:^|\r\n)Content-Length:\s*(\d+)/i.exec(textDecoder.decode(pending.slice(0,i)));
-          need = m ? Number(m[1]) : -1;
-          if (!Number.isInteger(need) || need < 4 || need > MAX_FRAME) throw new Error("invalid frame length");
-          pending = pending.slice(i+4);
-        }
-        if (pending.length < need) break;
-        displayFrame(pending.slice(0,need), epoch);
-        pending = pending.slice(need); need = -1;
-      }
+      parser.push(value, onFrame);
     }
   } catch (e) {
     if (epoch === videoEpoch) {
