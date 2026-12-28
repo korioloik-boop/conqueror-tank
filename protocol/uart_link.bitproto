@@ -1,0 +1,201 @@
+// UART link between the ESP32 camera board and the Arduino UNO.
+// Both firmwares are built from this file: run tools/gen_protocol.py after an
+// edit. See docs/uart-protocol.md for framing, STOP and version rules.
+proto uart_link
+
+option c.name_prefix = "Uart"
+
+// Raise on ANY change of an existing layout or operation number.
+const PROTOCOL_VERSION = 1
+
+// Every message starts with the same byte: version (3 bits) + operation
+// (5 bits). That byte must keep its place in all future versions.
+enum Op : uint5 {
+    OP_NONE = 0
+
+    // Either direction: "which protocol do you speak?" and the answer.
+    OP_HELLO = 1
+
+    // ESP32 -> UNO. The public JSON command number is in the comment.
+    // N121
+    OP_KEEPALIVE = 2
+    // N110
+    OP_CLEAR = 3
+    // N1
+    OP_MOTOR = 4
+    // N2
+    OP_CAR_TIMED = 5
+    // N3
+    OP_CAR = 6
+    // N4
+    OP_WHEELS = 7
+    // N120
+    OP_TANK = 8
+    // N122
+    OP_ARCADE = 9
+    // N101
+    OP_MODE = 10
+    // N102
+    OP_ROCKER = 11
+    // N5
+    OP_SERVO = 12
+    // N106
+    OP_NUDGE = 13
+    // N123
+    OP_CAMERA = 14
+    // N7
+    OP_LIGHT_TIMED = 15
+    // N8
+    OP_LIGHT = 16
+    // N105
+    OP_BRIGHTNESS = 17
+    // N21
+    OP_RANGE = 18
+    // N22
+    OP_LINE = 19
+    // N23
+    OP_GROUND = 20
+
+    // UNO -> ESP32.
+    // {tag_ok}
+    OP_OK = 24
+    // {ok}
+    OP_DONE = 25
+    // {tag_true}
+    OP_TRUE = 26
+    // {tag_false}
+    OP_FALSE = 27
+    // {tag_123}
+    OP_VALUE = 28
+}
+
+// HELLO, KEEPALIVE, DONE
+message Plain {
+    uint3 version = 1
+    Op op = 2
+}
+
+// CLEAR, GROUND, OK, TRUE, FALSE. "id" stands for the public H tag.
+message Tagged {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+}
+
+// MODE, ROCKER, NUDGE, BRIGHTNESS
+message Select {
+    uint3 version = 1
+    Op op = 2
+    uint8 value = 3
+}
+
+// RANGE, LINE
+message Query {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint2 what = 4
+}
+
+message Value {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint16 value = 4
+}
+
+message Motor {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint8 selection = 4
+    uint8 speed = 5
+    uint8 direction = 6
+}
+
+message Car {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint8 direction = 4
+    uint8 speed = 5
+}
+
+message CarTimed {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint8 direction = 4
+    uint8 speed = 5
+    // ms, 0 = no time limit
+    uint32 duration = 6
+}
+
+message Wheels {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint8 left = 4
+    uint8 right = 5
+}
+
+message Tank {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint8 a_speed = 4
+    uint8 b_speed = 5
+    // 0 stop, 1 forward, 2 back
+    uint2 a_direction = 6
+    uint2 b_direction = 7
+    bool gyro = 8
+}
+
+message Arcade {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    // -1000..1000 permille
+    int11 forward = 4
+    int11 turn = 5
+    bool gyro = 6
+}
+
+message Servo {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    // 1 pan, 2 tilt, 3 both
+    uint2 axis = 4
+    int16 angle = 5
+}
+
+message Camera {
+    uint3 version = 1
+    Op op = 2
+    // -1, 0, 1
+    int2 pan = 3
+    int2 tilt = 4
+}
+
+message Light {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint8 sequence = 4
+    uint8 red = 5
+    uint8 green = 6
+    uint8 blue = 7
+}
+
+message LightTimed {
+    uint3 version = 1
+    Op op = 2
+    uint8 id = 3
+    uint8 sequence = 4
+    uint8 red = 5
+    uint8 green = 6
+    uint8 blue = 7
+    // ms, 0 = no time limit
+    uint32 duration = 8
+}

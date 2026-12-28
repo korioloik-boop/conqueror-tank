@@ -4,9 +4,9 @@
 #include <string.h>
 #include "camera_intent_wire.h"
 
-// Bounded policy, not a wire codec. The adapter classifies existing
-// supported commands and supplies the bytes; Writer accepts a complete frame
-// without waiting for capacity. A future codec can replace that adapter.
+// Bounded policy, not a wire codec. uno_link.h classifies the supported
+// commands and supplies the bytes; Writer accepts a complete frame without
+// waiting for capacity.
 namespace command_dispatch {
 constexpr size_t MaxPayload = 95;
 constexpr uint8_t Capacity = 8;
@@ -20,7 +20,7 @@ enum class Kind : uint8_t {
   Invalid, Connectivity, Stop, DriveLatest, DriveDiscrete, Keepalive,
   Pan, Tilt, Both, CameraRelative, CameraLatest, CameraNeutral, DriveNeutral, Light, Query
 };
-enum class Status : uint8_t { Accepted, Connectivity, Busy, Invalid, NotOwner, NoIntent };
+enum class Status : uint8_t { Accepted, Connectivity, Busy, Invalid, NotOwner, NoIntent, UnoFirmware };
 enum class Outcome : uint8_t { Written, Superseded, Cancelled, Expired };
 inline const char* name(Status s) {
   switch(s) {
@@ -30,6 +30,7 @@ inline const char* name(Status s) {
     case Status::Invalid: return "invalid";
     case Status::NotOwner: return "not_owner";
     case Status::NoIntent: return "no_intent";
+    case Status::UnoFirmware: return "uno_firmware";
   }
   return "invalid";
 }
@@ -61,8 +62,8 @@ struct Frame {
     return true;
   }
 };
-// Shared canonical domain release frames for both the production adapter
-// and earlier host-diagnostic callers of the single-argument constructor.
+// Text release frames of the former JSON link, for host-diagnostic callers of
+// the single-argument constructor only. The firmware passes binary ones.
 constexpr char DriveNeutralBytes[]="{\"N\":122,\"D1\":0,\"D2\":0}";
 constexpr char CameraNeutralBytes[]="{\"N\":123,\"D1\":0,\"D2\":0}";
 inline Frame driveNeutralFrame() {
@@ -77,7 +78,7 @@ struct Notice {
   Outcome outcome = Outcome::Cancelled;
 };
 struct Metrics {
-  uint32_t accepted=0, busy=0, invalid=0, not_owner=0, no_intent=0;
+  uint32_t accepted=0, busy=0, invalid=0, not_owner=0, no_intent=0, uno_firmware=0;
   uint32_t written=0, superseded=0, cancelled=0, expired=0;
   uint32_t stop_requests=0, stop_written=0, notices_dropped=0, writer_waits=0;
   uint32_t last_written_ticket=0;
@@ -110,7 +111,10 @@ public:
   }
   Result rejectInvalid(uint8_t n=0) { return reject(Status::Invalid,n); }
 
-  Result submit(Frame f,int source,uint32_t now) {
+  // stopOnly: the UNO runs a firmware that understands nothing but STOP. Say
+  // so for each command instead of accepting it and leaving it unanswered.
+  // Releases are still accepted, so a cockpit has no reason to drop the link.
+  Result submit(Frame f,int source,uint32_t now,bool stopOnly=false) {
     age(now);
     if (owner_!=source || source==Nobody) return reject(Status::NotOwner,f.opcode);
     if (f.kind==Kind::Connectivity) return {Status::Connectivity,f.opcode,0,0};
@@ -134,6 +138,7 @@ public:
       cancelCameraDirectionPending(); camera_intent_=false;
       return admitNeutral(f,now,camera_neutral_,camera_neutral_pending_);
     }
+    if (stopOnly) return reject(Status::UnoFirmware,f.opcode);
     if (f.kind==Kind::Keepalive) {
       if (!intent_) return reject(Status::NoIntent,f.opcode);
       uint8_t replaced=0;
@@ -253,6 +258,7 @@ private:
       case Status::Busy: ++m_.busy;break;
       case Status::NotOwner: ++m_.not_owner;break;
       case Status::NoIntent: ++m_.no_intent;break;
+      case Status::UnoFirmware: ++m_.uno_firmware;break;
       default:++m_.invalid;break;
     }
     return {s,n,0,0};

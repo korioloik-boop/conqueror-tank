@@ -143,7 +143,7 @@ settings and no real credentials. Do not publish local ESP binaries with secrets
 
 The handheld IR receiver and remote-key handler are no longer part of the UNO
 firmware. Pin mappings, optical line sensors, the onboard mode button, UART
-command processing and ArduinoJson are unchanged. The IR handset and its
+command processing are unchanged by that removal. The IR handset and its
 remote-only line-sensor threshold adjustments are intentionally no longer supported.
 Rebuilds require FastLED 3.6.0 and Servo 1.2.2, not IRremote.
 

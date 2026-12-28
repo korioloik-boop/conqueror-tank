@@ -4,8 +4,8 @@ The UNO has separate manual-drive mode/ramp, camera target, and custom RGB
 request state. Sensor queries report existing sensor values (the range
 query retains its existing read/cache path). A peripheral operation does not
 change the common motion mode, update the motor lease, or modify the camera
-target. The existing JSON wire format, baud rate and response tags are
-retained.
+target. The public commands and response tags are unchanged; the UART itself
+carries [binary messages](uart-protocol.md).
 
 | Supported command | Intended state effect |
 | --- | --- |
@@ -30,11 +30,8 @@ timing are not redesigned here.
 Replacing a timed RGB request or explicitly clearing it cancels its pending
 completion. The H tag for N7 and for finite N2 is captured at acceptance,
 rather than taking the tag of whatever query/heartbeat arrived later.
-Only one pending timed tag of each kind is retained, subject to the existing
-95-byte command frame bound. These use Arduino String storage with reusable
-capacity; longer tags may allocate, so the static SRAM count is not a
-runtime heap/stack or leak measurement. No JSON/parser schema changes are
-included (#1). Local UNO motion lease expiry does not cancel unrelated camera or RGB
+Only one pending timed tag of each kind is retained. The UNO stores a one-byte
+id and the ESP32 restores the tag text. Local UNO motion lease expiry does not cancel unrelated camera or RGB
 targets; an explicit N100/N110 clear-all (including a transport-issued
 N100) still cancels RGB as documented above.
 

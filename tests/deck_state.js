@@ -607,3 +607,19 @@ reviewCheck("delayed steering timer cannot resume a stale pilot",()=>{
   assert.equal(run("inputSources.keyboard.driveKeys.size"),0);
   key("d","KeyD",true);key("w","KeyW",true);
 });
+
+// The camera board reports a UNO firmware that does not match.
+{
+  run('wantsSession=true;connect()');WS.last.onopen();WS.last.onmessage({data:'{link_up}'});
+  const warning=element('unoWarning'),told=v=>WS.last.onmessage({data:JSON.stringify({uno_firmware:v})});
+  told('old_firmware');
+  assert(!warning.hidden&&/do not match/.test(warning.textContent),'mismatch stays on screen');
+  told('no_reply');
+  assert(!warning.hidden&&/does not answer/.test(warning.textContent));
+  told('matched');
+  assert(warning.hidden,'warning ends with a matching UNO');
+  told('other_version');
+  WS.last.close();
+  assert(warning.hidden,'a new session gets its own report');
+}
+console.log('UNO firmware warning: checks passed');

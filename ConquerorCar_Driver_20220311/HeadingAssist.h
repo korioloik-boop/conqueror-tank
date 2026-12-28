@@ -12,14 +12,6 @@ public:
   static constexpr int32_t rawMsPerDegree = 131000L; // MPU6050 +/-250 dps
   static constexpr int32_t maxHeadingError = 30L * rawMsPerDegree;
 
-  // Optional field contract, independent of any specific JSON library.
-  // The actual ArduinoJson member and a small native-test value expose
-  // is<T>/as<T>; only integer 1 is an explicit opt-in.
-  template<class Value>
-  static bool optInFlag(const Value &flag) {
-    return flag.template is<int>() && flag.template as<int>() == 1;
-  }
-
   bool requested() const { return base_ != 0; }
   bool sampling() const { return requested() && !blocked_; }
 

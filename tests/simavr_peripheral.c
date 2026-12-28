@@ -14,6 +14,7 @@
 #include <simavr/avr_twi.h>
 #include <simavr/avr_uart.h>
 #include <simavr/parts/i2c_eeprom.h>
+#include "simavr_link.h"
 
 static avr_t *a;
 static avr_irq_t *uart, *echo, *adcs[4];
@@ -59,10 +60,9 @@ static void trigger_irq(avr_irq_t *irq, uint32_t value, void *arg) {
 }
 static void capture_reply(avr_irq_t *irq, uint32_t value, void *arg) {
     (void)irq; (void)arg;
-    if(replies_len < sizeof(replies)-1) {
-        replies[replies_len++] = (char)value;
-        replies[replies_len] = 0;
-    }
+    // Room for the NUL is always kept; a reply that does not fit is lost.
+    replies_len+=link_decode((unsigned char)value,replies+replies_len,
+                             (unsigned)(sizeof(replies)-replies_len));
 }
 static void run_ms(unsigned ms) {
     avr_cycle_count_t end = a->cycle + (avr_cycle_count_t)16000*ms;
@@ -72,7 +72,9 @@ static void run_ms(unsigned ms) {
     }
 }
 static void send(const char *msg) {
-    while(*msg) {avr_raise_irq(uart,(unsigned char)*msg++);run_ms(2);}
+    unsigned char wire[32];
+    const unsigned n=link_encode(msg,wire);
+    for(unsigned i=0;i<n;++i) { avr_raise_irq(uart,wire[i]); run_ms(2); }
     run_ms(70);
 }
 static void check(const char *label,int ok) {

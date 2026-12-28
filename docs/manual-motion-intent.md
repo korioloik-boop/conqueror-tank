@@ -85,13 +85,12 @@ UNO cannot execute N122 and an old ESP32 will reject it. This is separate
 from retaining old low-level N120 compatibility and is why this is a
 separate reviewable PR.
 
-The codec remains the existing JSON over 9600 baud, 8N1. An ordinary
+This was introduced on the former JSON link; the UART now carries
+[binary messages](uart-protocol.md), 9 bytes for this command. An ordinary
 keyboard forward command at selected 50% cap formerly serialized as
 49 bytes with N120 and now 33 bytes with N122 (approximately 51 ms vs
-34 ms serial wire time, before scheduling). The existing 95-byte limit
-and single-writer rules still apply. The Bitproto work (#28) can encode
-these two bounded signed fields and the per-command flag independently
-from the mixing/dispatch policy; this PR does not change codec or baud.
+34 ms serial wire time, before scheduling). The 95-byte limit of a public
+JSON command and the single-writer rules still apply.
 
 ## Mixer and input compatibility
 

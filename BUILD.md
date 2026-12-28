@@ -86,7 +86,9 @@ flash, and compare the port list with that board unplugged vs plugged in.
    Plug the UNO USB port into the PC. Upload the UNO build to the **UNO's** port.
 2. Disconnect USB, then return the switch to **CAM** for normal operation.
 3. For the camera, connect its **own** USB port, re-check the port, and upload the
-   corresponding S3 or WROVER build. Don't mix firmware from different baselines.
+   corresponding S3 or WROVER build. Always upload **both** boards from the same
+   version: with mismatched boards only STOP works, see
+   [mismatched boards](docs/uart-protocol.md#mismatched-boards).
 4. For first commissioning put the robot on a stand with its tracks unloaded;
    see [commissioning](RELIABILITY.md#commissioning).
 

@@ -12,13 +12,12 @@
 #include "ApplicationFunctionSet_xxx0.h"
 #include "DeviceDriverSet_xxx0.h"
 
-#include "ArduinoJson-v6.11.1.h" //ArduinoJson
+#include "UartLink.h"
 #include "MPU6050_getdata.h"
 #include "RemoteLease.h"
 #include "LightingState.h"
 #include "ManualDriveRamp.h"
 #include "ManualMotionIntent.h"
-#include "ManualWireNumber.h"
 #include "HeadingAssist.h"
 #include "PeripheralSchedule.h"
 
@@ -94,7 +93,36 @@ struct Application_xxx
 Application_xxx Application_ConquerorCarxxx0;
 static RemoteLease remoteLease;
 static LightingState lighting;
-static String lightingAckTag, timedDriveAckTag;
+// Ids of the requests whose completion is still to be acknowledged.
+static uint8_t lightingAckId, timedDriveAckId;
+
+// The ESP32 turns these messages back into the public text replies.
+static void sendMessage(const uint8_t *body, uint8_t length)
+{
+  uint8_t wire[uart_frame::MaxWire];
+  Serial.write(wire, uart_frame::encode(body, length, wire));
+}
+static void sendPlain(uint8_t op)
+{
+  UartPlain m = {UARTPROTOCOL_VERSION, op};
+  uint8_t body[BYTES_LENGTH_UART_PLAIN];
+  EncodeUartPlain(&m, body);
+  sendMessage(body, sizeof(body));
+}
+static void sendReply(uint8_t op, uint8_t id)
+{
+  UartTagged m = {UARTPROTOCOL_VERSION, op, id};
+  uint8_t body[BYTES_LENGTH_UART_TAGGED];
+  EncodeUartTagged(&m, body);
+  sendMessage(body, sizeof(body));
+}
+static void sendValue(uint8_t id, uint16_t value)
+{
+  UartValue m = {UARTPROTOCOL_VERSION, UART_OP_VALUE, id, value};
+  uint8_t body[BYTES_LENGTH_UART_VALUE];
+  EncodeUartValue(&m, body);
+  sendMessage(body, sizeof(body));
+}
 
 // The legacy sensor modes keep their existing direct PWM/control logic.
 // Only ordinary manual modes acquire a ramp target.
@@ -1167,9 +1195,8 @@ void ApplicationFunctionSet::CMD_CarControlTimeLimit_xxx0(uint8_t is_CarDirectio
         {
 
 #if _is_print
-          Serial.print('{'); Serial.print(timedDriveAckTag); Serial.print("_ok}");
+          sendReply(UART_OP_OK, timedDriveAckId);
 #endif
-          timedDriveAckTag.remove(0);
           CarControl_return = true;
         }
       }
@@ -1215,9 +1242,8 @@ void ApplicationFunctionSet::CMD_CarControlTimeLimit_xxx0(void)
         {
 
 #if _is_print
-          Serial.print('{'); Serial.print(timedDriveAckTag); Serial.print("_ok}");
+          sendReply(UART_OP_OK, timedDriveAckId);
 #endif
-          timedDriveAckTag.remove(0);
           CarControl_return = true;
         }
       }
@@ -1356,9 +1382,8 @@ void ApplicationFunctionSet::LightingTick()
   {
     if (!VoltageDetectionStatus) AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
 #if _is_print
-    Serial.print('{'); Serial.print(lightingAckTag); Serial.print("_ok}");
+    sendReply(UART_OP_OK, lightingAckId);
 #endif
-    lightingAckTag.remove(0);
   }
   else if (lighting.active && !VoltageDetectionStatus)
   {
@@ -1377,8 +1402,6 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
   {
     AppServo.DeviceDriverSet_Servo_stopDirectional();
     lighting.clear();
-    lightingAckTag.remove(0);
-    timedDriveAckTag.remove(0);
     remoteLease.clear();
     ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
     AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
@@ -1389,8 +1412,6 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
   {
     AppServo.DeviceDriverSet_Servo_stopDirectional();
     lighting.clear();
-    lightingAckTag.remove(0);
-    timedDriveAckTag.remove(0);
     remoteLease.clear();
     ApplicationFunctionSet_ConquerorCarMotionControl(stop_it, 0);
     AppRBG_LED.DeviceDriverSet_RBGLED_Render(CRGB::Black);
@@ -1404,31 +1425,16 @@ void ApplicationFunctionSet::CMD_ClearAllFunctions_xxx0(void)
   CMD mode：The ultrasonic module receives and feeds back the status and ranging data according to the control command of APP terminal.
   Input：
 */
-void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
+void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get, uint8_t id)
 {
   const uint16_t distance = AppULTRASONIC.Distance();
-  const bool obstacleDetected = function_xxx(distance, 0, ObstacleDetection);
   if (1 == is_get) //ultrasonic sensor  is_get Start     true：has obstacle / false: no obstable
   {
-    if (obstacleDetected)
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_true}");
-#endif
-    }
-    else
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_false}");
-#endif
-    }
+    sendReply(function_xxx(distance, 0, ObstacleDetection) ? UART_OP_TRUE : UART_OP_FALSE, id);
   }
   else if (2 == is_get) //ultrasonic sensor is_get data
   {
-#if _is_print
-    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
-    Serial.print(distance); Serial.print('}');
-#endif
+    sendValue(id, distance);
   }
 }
 /*
@@ -1436,68 +1442,14 @@ void ApplicationFunctionSet::CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get)
   CMD mode：Tracking module receives and feeds back tracing status and data according to the control command of APP terminal
   Input：
 */
-void ApplicationFunctionSet::CMD_TraceModuleStatus_xxx0(uint8_t is_get)
+void ApplicationFunctionSet::CMD_TraceModuleStatus_xxx0(uint8_t is_get, uint8_t id)
 {
   if (0 == is_get) /*Get left IR sensor status*/
-  {
-#if _is_print
-    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
-    Serial.print(TrackingData_L); Serial.print('}');
-#endif
-    /*
-    if (true == TrackingDetectionStatus_L)
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_true}");
-#endif
-    }
-    else
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_false}");
-#endif
-    }*/
-  }
+    sendValue(id, TrackingData_L);
   else if (1 == is_get) /*Get middle IR sensor status*/
-  {
-#if _is_print
-    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
-    Serial.print(TrackingData_M); Serial.print('}');
-#endif
-    /*    if (true == TrackingDetectionStatus_M)
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_true}");
-#endif
-    }
-    else
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_false}");
-#endif
-    }*/
-  }
+    sendValue(id, TrackingData_M);
   else if (2 == is_get) /*Get right IR sensor status*/
-  {
-#if _is_print
-    Serial.print('{'); Serial.print(CommandSerialNumber); Serial.print('_');
-    Serial.print(TrackingData_R); Serial.print('}');
-#endif
-
-    /*  if (true == TrackingDetectionStatus_R)
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_true}");
-#endif
-    }
-    else
-    {
-#if _is_print
-      Serial.print('{' + CommandSerialNumber + "_false}");
-#endif
-    }
-    */
-  }
+    sendValue(id, TrackingData_R);
 }
 
 /* 
@@ -1541,345 +1493,277 @@ void ApplicationFunctionSet::ApplicationFunctionSet_KeyCommand(void)
     }
   }
 }
-/*Data analysis on serial port*/
+// Immediate STOP of both tracks, without touching the camera or lights.
+static void stopDrive()
+{
+  remoteLease.clear();
+  setMotor(direction_just, 0, direction_just, 0, control_disable);
+}
+
+// Copies a message of the expected size out of the receive buffer.
+#define READ_MESSAGE(Type, SIZE, name) \
+  if (length != SIZE) return;          \
+  Type name;                           \
+  Decode##Type(&name, body)
+
+/*Commands from the ESP32, one message per loop pass. See docs/uart-protocol.md*/
 void ApplicationFunctionSet::ApplicationFunctionSet_SerialPortDataAnalysis(void)
 {
-  static char SerialPortData[96];
-  static uint8_t used = 0;
-  bool complete = false;
-  while (Serial.available() > 0) {
-    const char c = Serial.read();
-    if (c == '{') { used = 0; SerialPortData[used++] = c; }
-    else if (used && used < sizeof(SerialPortData)-1) {
-      SerialPortData[used++] = c;
-      if (c == '}') { complete = true; break; }
-    } else { used = 0; }
-  }
-  if (complete)
+  static UartReceiver receiver;
+  UartReceiver::Event event = UartReceiver::None;
+  while (event == UartReceiver::None && Serial.available() > 0)
+    event = receiver.feed(Serial.read());
+  if (event == UartReceiver::None) return;
+  RemoteSafetyTick();
+  if (event == UartReceiver::Stop) /*N100: clear all functions and enter standby mode*/
   {
-    SerialPortData[used] = 0;
-    used = 0;
-    RemoteSafetyTick();
-#if _Test_print
-    Serial.println(SerialPortData);
-#endif
+    stopDrive();
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode;
+    sendPlain(UART_OP_DONE);
+  }
+  else if (event == UartReceiver::Message)
+  {
+    HandleMessage(receiver.op(), receiver.body(), receiver.length());
+  }
+  else if (receiver.peerSpeaksText())
+  {
+    // An ESP32 with the former JSON firmware. Nothing but STOP is executed.
+    // Its cockpit shows "Command rejected" when it receives this text.
+    Serial.print(F("{pilot_busy}"));
+    Serial.write(uint8_t(0)); // keep the next binary message separate
+  }
+  else
+  {
+    sendPlain(UART_OP_HELLO); // tells the ESP32 which version runs here
+  }
+}
 
-    // if (true == SerialPortData.equals("{f}") || true == SerialPortData.equals("{b}") || true == SerialPortData.equals("{l}") || true == SerialPortData.equals("{r}"))
-    // {
-    //   Serial.print(SerialPortData);
-    //   SerialPortData = "";
-    //   return;
-    // }
-    // if (true == SerialPortData.equals("{Factory}") || true == SerialPortData.equals("{WA_NO}") || true == SerialPortData.equals("{WA_OK}")) 
-    // {
-    //   SerialPortData = "";
-    //   return;
-    // }
-    StaticJsonDocument<200> doc;                                       //Declare a JsonDocument object
-    DeserializationError error = deserializeJson(doc, SerialPortData); //Deserialize JSON data from the serial data buffer
-    if (error)
+void ApplicationFunctionSet::HandleMessage(uint8_t op, uint8_t *body, uint8_t length)
+{
+  /*Please view the following code blocks in conjunction with the Communication protocol for Smart Robot Car.pdf*/
+  switch (op)
+  {
+  case UART_OP_HELLO:
+    sendPlain(UART_OP_HELLO);
+    break;
+
+  case UART_OP_KEEPALIVE: // N121. Never restarts a stopped/expired drive.
+    remoteLease.refresh(millis());
+    break;
+
+  case UART_OP_CLEAR: // N110: clear all functions and enter programming mode
+  {
+    READ_MESSAGE(UartTagged, BYTES_LENGTH_UART_TAGGED, m);
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Programming_mode;
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_MOTOR: // N1: motor control mode
+  {
+    READ_MESSAGE(UartMotor, BYTES_LENGTH_UART_MOTOR, m);
+    remoteLease.arm(millis());
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_MotorControl;
+    CMD_is_MotorSelection = m.selection;
+    CMD_is_MotorSpeed = m.speed;
+    CMD_is_MotorDirection = m.direction;
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_CAR_TIMED: // N2: direction and speed with a time limit
+  {
+    READ_MESSAGE(UartCarTimed, BYTES_LENGTH_UART_CAR_TIMED, m);
+    remoteLease.arm(millis());
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_CarControl_TimeLimit;
+    CMD_is_CarDirection = m.direction;
+    CMD_is_CarSpeed = m.speed;
+    CMD_is_CarTimer = m.duration;
+    timedDriveAckId = m.id; // acknowledged when the time is over
+    Application_ConquerorCarxxx0.CMD_CarControl_Millis = millis();
+  }
+  break;
+
+  case UART_OP_CAR: // N3: direction and speed without a time limit
+  {
+    READ_MESSAGE(UartCar, BYTES_LENGTH_UART_CAR, m);
+    remoteLease.arm(millis());
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_CarControl_NoTimeLimit;
+    CMD_is_CarDirection = m.direction;
+    CMD_is_CarSpeed = m.speed;
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_WHEELS: // N4: motor speeds
+  {
+    READ_MESSAGE(UartWheels, BYTES_LENGTH_UART_WHEELS, m);
+    remoteLease.arm(millis());
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_MotorControl_Speed;
+    CMD_is_MotorSpeed_L = m.left;
+    CMD_is_MotorSpeed_R = m.right;
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_SERVO: // N5. Leaves the motors in their current mode.
+  {
+    READ_MESSAGE(UartServo, BYTES_LENGTH_UART_SERVO, m);
+    if (!m.axis) break;
+    AppServo.DeviceDriverSet_Servo_controls(m.axis, m.angle);
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_LIGHT_TIMED: // N7. No motion mode change.
+  {
+    READ_MESSAGE(UartLightTimed, BYTES_LENGTH_UART_LIGHT_TIMED, m);
+    lighting.request(m.sequence, m.red, m.green, m.blue, millis(), m.duration);
+    lightingAckId = m.id; // acknowledged when the time is over
+  }
+  break;
+
+  case UART_OP_LIGHT: // N8: until replaced or explicitly cleared
+  {
+    READ_MESSAGE(UartLight, BYTES_LENGTH_UART_LIGHT, m);
+    lighting.request(m.sequence, m.red, m.green, m.blue, millis(), 0);
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_RANGE: // N21: ultrasonic sensor
+  {
+    READ_MESSAGE(UartQuery, BYTES_LENGTH_UART_QUERY, m);
+    CMD_UltrasoundModuleStatus_xxx0(m.what, m.id);
+  }
+  break;
+
+  case UART_OP_LINE: // N22: line sensors
+  {
+    READ_MESSAGE(UartQuery, BYTES_LENGTH_UART_QUERY, m);
+    CMD_TraceModuleStatus_xxx0(m.what, m.id);
+  }
+  break;
+
+  case UART_OP_GROUND: // N23: is the car standing on the ground
+  {
+    READ_MESSAGE(UartTagged, BYTES_LENGTH_UART_TAGGED, m);
+    sendReply(Car_LeaveTheGround ? UART_OP_FALSE : UART_OP_TRUE, m.id);
+  }
+  break;
+
+  case UART_OP_TANK: /*N120: independent tank drive (custom). Sets BOTH motors in one atomic call so per-track control never fights the shared TB6612 STBY. A = right track, B = left track (both direction 1 = robot forward).*/
+  {
+    READ_MESSAGE(UartTank, BYTES_LENGTH_UART_TANK, m);
+    if (m.a_direction > 2 || m.b_direction > 2)
     {
-      //Serial.println("error:deserializeJson");
-      return;
+      stopDrive();
+      Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode;
+      break;
     }
-    else if (!error) //Check if the deserialization is successful
+    if (m.a_direction == 0) m.a_speed = 0; /*direction 0 = stop that track (PWM 0)*/
+    if (m.b_direction == 0) m.b_speed = 0;
+    if (m.a_speed == 0 && m.b_speed == 0)
     {
-      int control_mode_N = doc["N"];
-      const char *temp = doc["H"];
-      CommandSerialNumber = temp ? temp : "t"; //Get the serial number of the new command
-
-      /*Please view the following code blocks in conjunction with the Communication protocol for Smart Robot Car.pdf*/
-      switch (control_mode_N)
-      {
-      case 1: /*<Command：N 1> motor control mode */
-        remoteLease.arm(millis());
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_MotorControl;
-        CMD_is_MotorSelection = doc["D1"];
-        CMD_is_MotorSpeed = doc["D2"];
-        CMD_is_MotorDirection = doc["D3"];
-
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 2:                                                                    /*<Command：N 2> */
-        remoteLease.arm(millis());
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_CarControl_TimeLimit; /*Car movement direction and speed control：Time limited mode*/
-        CMD_is_CarDirection = doc["D1"];
-        CMD_is_CarSpeed = doc["D2"];
-        CMD_is_CarTimer = doc["T"];
-        if (CMD_is_CarTimer) timedDriveAckTag = CommandSerialNumber;
-        else timedDriveAckTag.remove(0);
-        Application_ConquerorCarxxx0.CMD_CarControl_Millis = millis();
-#if _is_print
-        //Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 3:                                                                      /*<Command：N 3> */
-        remoteLease.arm(millis());
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_CarControl_NoTimeLimit; /*Car movement direction and speed control：No time limited mode*/
-        CMD_is_CarDirection = doc["D1"];
-        CMD_is_CarSpeed = doc["D2"];
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 4:                                                                  /*<Command：N 4> */
-        remoteLease.arm(millis());
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_MotorControl_Speed; /*motor control:Control motor speed mode*/
-        CMD_is_MotorSpeed_L = doc["D1"];
-        CMD_is_MotorSpeed_R = doc["D2"];
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 5: // Change camera servo without taking the motor out of its current mode.
-        if (!doc["D1"].is<int>() || !doc["D2"].is<int>() ||
-            doc["D1"].as<int>() < 1 || doc["D1"].as<int>() > 3) break;
-        AppServo.DeviceDriverSet_Servo_controls(doc["D1"].as<int>(), doc["D2"].as<int>());
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 7: // Timed RGB request; no motion mode change.
-      {
-        const uint32_t duration = doc["T"];
-        lighting.request(doc["D1"], doc["D2"], doc["D3"], doc["D4"], millis(), duration);
-        if (duration) lightingAckTag = CommandSerialNumber;
-        else lightingAckTag.remove(0);
-      }
-        break;
-
-      case 8: // Persistent RGB request until replaced or explicitly cleared.
-        lighting.request(doc["D1"], doc["D2"], doc["D3"], doc["D4"], millis(), 0);
-        lightingAckTag.remove(0);
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 21: /*<Command：N 21>：ultrasonic sensor: detect obstacle distance */
-        CMD_UltrasoundModuleStatus_xxx0(doc["D1"]);
-#if _is_print
-        //Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 22: /*<Command：N 22>：IR sensor：for line tracking mode */
-        CMD_TraceModuleStatus_xxx0(doc["D1"]);
-#if _is_print
-        //Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 23: /*<Command：N 23>：Check if the car leaves the ground */
-        if (true == Car_LeaveTheGround)
-        {
-#if _is_print
-          Serial.print('{' + CommandSerialNumber + "_false}");
-#endif
-        }
-        else if (false == Car_LeaveTheGround)
-        {
-#if _is_print
-          Serial.print('{' + CommandSerialNumber + "_true}");
-#endif
-        }
-        break;
-
-      case 110:                                                                                /*<Command：N 110>*/
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Programming_mode; /*Clear all function:Enter programming mode*/
-
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 121: // Explicit pilot keepalive. Never restarts a stopped/expired drive.
-        remoteLease.refresh(millis());
-        break;
-
-      case 120: /*<Command：N 120> :independent tank drive (custom). Sets BOTH motors in one atomic call so per-track control never fights the shared TB6612 STBY. D1 = A speed(0-255), D2 = A dir(0 stop/1 fwd/2 back), D3 = B speed, D4 = B dir. A = right track, B = left track (both dir 1 = robot forward).*/
-      {
-        int as = doc["D1"], ad = doc["D2"], bs = doc["D3"], bd = doc["D4"];
-        if (as < 0 || as > 255 || bs < 0 || bs > 255 ||
-            ad < 0 || ad > 2 || bd < 0 || bd > 2) {
-          remoteLease.clear();
-          setMotor(direction_just, 0, direction_just, 0, control_disable);
-          Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode;
-          break;
-        }
-        remoteLease.arm(millis());
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_TankDrive;
-        uint8_t tank_a_speed = as, tank_a_dir = ad, tank_b_speed = bs, tank_b_dir = bd;
-        if (tank_a_dir == 0) tank_a_speed = 0; /*dir 0 = stop that track (PWM 0)*/
-        if (tank_b_dir == 0) tank_b_speed = 0;
-        if (tank_a_speed == 0 && tank_b_speed == 0) {
-          remoteLease.clear();
-          Application_ConquerorCarxxx0.Motion_Control = stop_it;
-          Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
-          setMotor(direction_just, 0, direction_just, 0, control_disable);
-          break;
-        }
-        // Optional per-command gyro assistance. Missing, zero or any value
-        // other than integer 1 is off. Equal tracks alone are never opt-in.
-        const bool gyroRequested = HeadingAssist::optInFlag(doc["G"]);
-        setMotor(
-            /*direction_A*/ (tank_a_dir == 2) ? direction_back : direction_just, /*speed_A*/ tank_a_speed,
-            /*direction_B*/ (tank_b_dir == 2) ? direction_back : direction_just, /*speed_B*/ tank_b_speed,
-            /*controlED*/ control_enable, gyroRequested);
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-      }
+      Application_ConquerorCarxxx0.Motion_Control = stop_it;
+      Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
+      stopDrive();
       break;
-      case 122: // Explicit manual forward/turn intent; no velocity units.
-      {
-        int16_t f = 0, t = 0;
-        const bool typed = manual_wire::readBoundedInt(doc["D1"], -manual_motion::Scale, manual_motion::Scale, f) &&
-                           manual_wire::readBoundedInt(doc["D2"], -manual_motion::Scale, manual_motion::Scale, t);
-        if (!typed || manual_motion::neutral(f, t)) {
-          // Direct UART neutral follows the same immediate STOP path as N120.
-          remoteLease.clear();
-          Application_ConquerorCarxxx0.Motion_Control = stop_it;
-          Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
-          setMotor(direction_just, 0, direction_just, 0, control_disable);
-          break;
-        }
-        const auto tracks = manual_motion::mix(f, t);
-        remoteLease.arm(millis());
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_ArcadeDrive;
-        const bool gyroRequested = manual_motion::straight(f, t) &&
-                                   HeadingAssist::optInFlag(doc["G"]);
-        setMotor(tracks.a >= 0, uint8_t(manual_motion::magnitude(tracks.a)),
-                 tracks.b >= 0, uint8_t(manual_motion::magnitude(tracks.b)),
-                 control_enable, gyroRequested);
-#if _is_print
-        Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-      }
-      break;
-      case 123: // Manual camera direction, independent of drive/motor lease.
-      {
-        int16_t p = 0, t = 0;
-        if (manual_wire::readBoundedInt(doc["D1"], -1, 1, p) &&
-            manual_wire::readBoundedInt(doc["D2"], -1, 1, t))
-          AppServo.DeviceDriverSet_Servo_manual(p, t);
-        // No per-renewal UART reply: existing N5 retains its tagged response.
-        break;
-      }
-      case 100:                                                                            /*<Command：N 100> */
-        remoteLease.clear();
-        setMotor(direction_just, 0, direction_just, 0, control_disable);
-        Application_ConquerorCarxxx0.Functional_Mode = CMD_ClearAllFunctions_Standby_mode; /*Clear all function:Enter standby mode*/
-#if _is_print
-        Serial.print("{ok}");
-        //Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      case 101: /*<Command：N 101> :remote control to switch the car mode*/
-        if (doc["D1"] == 1 || doc["D1"] == 2 || doc["D1"] == 3) remoteLease.arm(millis());
-        else break;
-        if (1 == doc["D1"])
-        {
-          Application_ConquerorCarxxx0.Functional_Mode = TraceBased_mode;
-        }
-        else if (2 == doc["D1"])
-        {
-          Application_ConquerorCarxxx0.Functional_Mode = ObstacleAvoidance_mode;
-        }
-        else if (3 == doc["D1"])
-        {
-          Application_ConquerorCarxxx0.Functional_Mode = Follow_mode;
-        }
-
-#if _is_print
-        // Serial.print('{' + CommandSerialNumber + "_ok}");
-        Serial.print("{ok}");
-#endif
-        break;
-
-      case 105: /*<Command：N 105> :FastLED brightness adjustment control command*/
-        if (1 == doc["D1"] && (CMD_is_FastLED_setBrightness < 250))
-        {
-          CMD_is_FastLED_setBrightness += 5;
-        }
-        else if (2 == doc["D1"] && (CMD_is_FastLED_setBrightness > 0))
-        {
-          CMD_is_FastLED_setBrightness -= 5;
-        }
-        FastLED.setBrightness(CMD_is_FastLED_setBrightness);
-
-#if _Test_print
-        //Serial.print('{' + CommandSerialNumber + "_ok}");
-        Serial.print("{ok}");
-#endif
-        break;
-
-      case 106: /*<Command：N 106> :/*Servo motor control*/
-      {
-        uint8_t temp_Set_Servo = doc["D1"];
-        if (temp_Set_Servo > 5 || temp_Set_Servo < 1)
-          return;
-        ApplicationFunctionSet_Servo(temp_Set_Servo);
-      }
-
-#if _is_print
-      //Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-      break;
-      case 102: /*<Command：N 102> :Rocker control mode command*/
-        Application_ConquerorCarxxx0.Functional_Mode = Rocker_mode;
-        Rocker_temp = doc["D1"];
-        if (Rocker_temp >= 1 && Rocker_temp <= 8) remoteLease.arm(millis());
-        else { remoteLease.clear(); setMotor(direction_just, 0, direction_just, 0, control_disable); }
-        switch (Rocker_temp)
-        {
-        case 1:
-          Application_ConquerorCarxxx0.Motion_Control = Forward;
-          break;
-        case 2:
-          Application_ConquerorCarxxx0.Motion_Control = Backward;
-          break;
-        case 3:
-          Application_ConquerorCarxxx0.Motion_Control = Left;
-          break;
-        case 4:
-          Application_ConquerorCarxxx0.Motion_Control = Right;
-          break;
-        case 5:
-          Application_ConquerorCarxxx0.Motion_Control = LeftForward;
-          break;
-        case 6:
-          Application_ConquerorCarxxx0.Motion_Control = LeftBackward;
-          break;
-        case 7:
-          Application_ConquerorCarxxx0.Motion_Control = RightForward;
-          break;
-        case 8:
-          Application_ConquerorCarxxx0.Motion_Control = RightBackward;
-          break;
-        case 9:
-          Application_ConquerorCarxxx0.Motion_Control = stop_it;
-          break;
-        default:
-          Application_ConquerorCarxxx0.Motion_Control = stop_it;
-          break;
-        }
-#if _is_print
-        // Serial.print('{' + CommandSerialNumber + "_ok}");
-#endif
-        break;
-
-      default:
-        break;
-      }
     }
+    remoteLease.arm(millis());
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_TankDrive;
+    // Gyro assistance is an explicit opt-in of every single command.
+    setMotor(
+        /*direction_A*/ (m.a_direction == 2) ? direction_back : direction_just, /*speed_A*/ m.a_speed,
+        /*direction_B*/ (m.b_direction == 2) ? direction_back : direction_just, /*speed_B*/ m.b_speed,
+        /*controlED*/ control_enable, m.gyro);
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_ARCADE: // N122: manual forward/turn intent; no velocity units.
+  {
+    READ_MESSAGE(UartArcade, BYTES_LENGTH_UART_ARCADE, m);
+    if (!manual_motion::valid(m.forward, m.turn) || manual_motion::neutral(m.forward, m.turn))
+    {
+      // Neutral follows the same immediate STOP path as N120.
+      Application_ConquerorCarxxx0.Motion_Control = stop_it;
+      Application_ConquerorCarxxx0.Functional_Mode = Standby_mode;
+      stopDrive();
+      break;
+    }
+    const auto tracks = manual_motion::mix(m.forward, m.turn);
+    remoteLease.arm(millis());
+    Application_ConquerorCarxxx0.Functional_Mode = CMD_ArcadeDrive;
+    setMotor(tracks.a >= 0, uint8_t(manual_motion::magnitude(tracks.a)),
+             tracks.b >= 0, uint8_t(manual_motion::magnitude(tracks.b)),
+             control_enable, m.gyro && manual_motion::straight(m.forward, m.turn));
+    sendReply(UART_OP_OK, m.id);
+  }
+  break;
+
+  case UART_OP_CAMERA: // N123: camera direction, independent of drive/motor lease.
+  {
+    READ_MESSAGE(UartCamera, BYTES_LENGTH_UART_CAMERA, m);
+    if (m.pan >= -1 && m.tilt >= -1)
+      AppServo.DeviceDriverSet_Servo_manual(m.pan, m.tilt);
+    // No per-renewal reply: N5 retains its tagged response.
+  }
+  break;
+
+  case UART_OP_MODE: // N101: switch the car mode
+  {
+    READ_MESSAGE(UartSelect, BYTES_LENGTH_UART_SELECT, m);
+    if (m.value < 1 || m.value > 3) break;
+    remoteLease.arm(millis());
+    Application_ConquerorCarxxx0.Functional_Mode =
+        m.value == 1 ? TraceBased_mode : m.value == 2 ? ObstacleAvoidance_mode : Follow_mode;
+    sendPlain(UART_OP_DONE);
+  }
+  break;
+
+  case UART_OP_BRIGHTNESS: // N105: FastLED brightness adjustment
+  {
+    READ_MESSAGE(UartSelect, BYTES_LENGTH_UART_SELECT, m);
+    if (1 == m.value && (CMD_is_FastLED_setBrightness < 250))
+    {
+      CMD_is_FastLED_setBrightness += 5;
+    }
+    else if (2 == m.value && (CMD_is_FastLED_setBrightness > 0))
+    {
+      CMD_is_FastLED_setBrightness -= 5;
+    }
+    FastLED.setBrightness(CMD_is_FastLED_setBrightness);
+  }
+  break;
+
+  case UART_OP_NUDGE: // N106: camera servo step
+  {
+    READ_MESSAGE(UartSelect, BYTES_LENGTH_UART_SELECT, m);
+    if (m.value >= 1 && m.value <= 5) ApplicationFunctionSet_Servo(m.value);
+  }
+  break;
+
+  case UART_OP_ROCKER: // N102: rocker control mode
+  {
+    READ_MESSAGE(UartSelect, BYTES_LENGTH_UART_SELECT, m);
+    Application_ConquerorCarxxx0.Functional_Mode = Rocker_mode;
+    Rocker_temp = m.value;
+    if (Rocker_temp >= 1 && Rocker_temp <= 8)
+    {
+      remoteLease.arm(millis());
+      Application_ConquerorCarxxx0.Motion_Control =
+          ConquerorCarMotionControl(Rocker_temp - 1); // 1..8 in enum order
+    }
+    else
+    {
+      stopDrive();
+      Application_ConquerorCarxxx0.Motion_Control = stop_it;
+    }
+  }
+  break;
+
+  default:
+    break;
   }
 }

@@ -88,6 +88,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
 #shotslink {color:var(--accent);}
 #toast {position:fixed;top:14px;left:50%;transform:translate(-50%,-12px);padding:10px;border:1px solid var(--line);border-radius:9px;background:#071219eF;opacity:0;pointer-events:none;z-index:20;}
 #toast.show {opacity:1;transform:translate(-50%,0);}
+#unoWarning {position:fixed;top:60px;left:50%;transform:translateX(-50%);max-width:90vw;padding:10px;border:1px solid var(--line);border-radius:9px;background:#5a1414;color:#fff;pointer-events:none;z-index:19;}
 :fullscreen body { height:100dvh;overflow:hidden; }
 :fullscreen #extras {display:none;}
 :fullscreen footer {margin-top:8px;}
@@ -203,6 +204,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
 </main>
 <footer><span><strong>CONTROLS</strong><span id="controlsHint">W/S · drive | Hold A/D · turn | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release</span></span><span><strong>LOCAL WEB UI</strong>Camera indicator = requested position or direction, not feedback</span></footer>
 <div id="gpdbg"></div>
+<div id="unoWarning" role="alert" hidden></div>
 <script>
 "use strict";
 const q = new URLSearchParams(location.search);
@@ -433,6 +435,7 @@ let driveTicket=0,cameraTicket=0;
 let wantsSession=true,retryTimer=null,busy=false;
 const lamp=$("lamp"),sessionBtn=$("sessionBtn");
 function linkState(ok,text){
+  if(!ok)$("unoWarning").hidden=true; // reported again on the next admission
   wsUp=ok;lamp.textContent=text;lamp.className=ok?"ok":"bad";
   sessionBtn.textContent=wantsSession?"Disconnect":busy?"Retry session":"Connect";
 }
@@ -498,7 +501,7 @@ function connect(){
     }
     if(!wsUp)return;
     if(e.data==="{pilot_busy}"){halt();invalidateTarget();toast("Command rejected");return;}
-    if(dispatchStatus(e.data))return;
+    if(dispatchStatus(e.data)||unoFirmware(e.data))return;
     const m=/\{d_(\d+)\}/.exec(e.data);
     if(m){const cm=Number(m[1]);const el=$("dist");el.textContent=cm+" cm";el.className=cm<25?"near":"";}
   };
@@ -550,6 +553,17 @@ function dispatchStatus(data) {
   }else if(!motion&&n!==21&&n!==22&&n!==23){
     toast("Command not delivered: "+m.dispatch);
   }
+  return true;
+}
+// The camera board reports whether the UNO runs the firmware built with it.
+function unoFirmware(data) {
+  const m=typeof data==="string"&&/^\{"uno_firmware":"(\w+)"\}$/.exec(data);
+  if(!m)return false;
+  const old=m[1]==="old_firmware"||m[1]==="other_version";
+  const el=$("unoWarning");
+  el.textContent=old?"UNO and camera firmware do not match. Only STOP works. Upload both from the same version."
+    :m[1]==="no_reply"?"The UNO does not answer. Check the UPLOAD/CAM switch, power and firmware.":"";
+  el.hidden=!el.textContent;
   return true;
 }
 function closeUnconfirmedStop(){
