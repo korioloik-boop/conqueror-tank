@@ -121,11 +121,13 @@ esp_err_t change(httpd_req_t *r) {
   }
 }
 }
-void wifi_setup_register(httpd_handle_t h) {
+esp_err_t wifi_setup_register(httpd_handle_t h) {
   httpd_uri_t u{};
+  esp_err_t result=ESP_OK;
   auto add=[&](const char *uri,httpd_method_t method,esp_err_t (*fn)(httpd_req_t *)){
     u.uri=uri; u.method=method; u.handler=fn;
-    if(httpd_register_uri_handler(h,&u)!=ESP_OK) Serial.println("Wi-Fi setup route unavailable");
+    if(result==ESP_OK) result=httpd_register_uri_handler(h,&u);
   };
   add("/wifi/",HTTP_GET,page); add("/wifi/status",HTTP_GET,status_page); add("/wifi/action",HTTP_POST,change);
+  return result;
 }

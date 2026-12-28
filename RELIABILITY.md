@@ -66,7 +66,14 @@ is independent of video and HTTP activity.
 | `send_timeout` | A fresh frame was acquired but its delivery did not finish in time. |
 | `camera_errors` | Three consecutive null camera buffers (including still requests). |
 | `net_timeout` | A WebSocket was still tracked, but the server saw no network progress for the network deadline. |
+| `server_start` | An HTTP server did not start after repeated attempts. |
 | `none` | No retained application watchdog marker for this boot. |
+
+If the page, video or control server does not start at boot, or starts without all
+its routes, only that server is retried every 5 s; Serial names it and the error,
+and `/health` counts attempts in `server_retries`. After six failed retries the
+board restarts, but only after 30 s without an operator and not twice in a row:
+if the restart did not help, it keeps retrying with the servers that work.
 
 The marker survives the deliberate software reboot in RTC memory, not loss of
 power. It is not a diagnosis of a task watchdog, brownout or kernel panic.

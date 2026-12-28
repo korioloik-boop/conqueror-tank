@@ -22,7 +22,8 @@ connection in the part header or the picture, failed and repeated captures,
 disconnect during a capture, one stream per session, handover to another
 operator only after the stream has ended, snapshots, a busy camera, camera
 settings, capture and send stall restarts, idle session expiry, camera
-initialisation retry, access checks and socket limits.
+initialisation retry, HTTP servers that fail to start or start only partly,
+access checks and socket limits.
 
 Not covered in this file:
 

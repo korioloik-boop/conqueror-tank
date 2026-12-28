@@ -112,12 +112,25 @@ static std::map<int, bool> lan_peer; // fd -> not on the hotspot
 static std::vector<int> closed_fds;
 static std::string ws_incoming;
 static std::vector<std::pair<void (*)(void*), void*>> work;
+int reset_reason = ESP_RST_POWERON;
+static int start_calls = 0, failing_port = 0;
+static std::string failing_uri;
+esp_err_t httpd_stop(httpd_handle_t h) {
+  for (auto it = servers.begin(); it != servers.end(); ++it)
+    if (it->get() == h) { servers.erase(it); return ESP_OK; }
+  CHECK(!"stopped an unknown server");
+  return ESP_FAIL;
+}
 esp_err_t httpd_start(httpd_handle_t* h, const httpd_config_t* c) {
+  ++start_calls;
+  if (failing_port == c->server_port) return ESP_FAIL;
+  for (auto& s : servers) CHECK(s->config.server_port != c->server_port); // the port is taken
   servers.emplace_back(new MockServer{*c, {}});
   *h = servers.back().get();
   return ESP_OK;
 }
 esp_err_t httpd_register_uri_handler(httpd_handle_t h, const httpd_uri_t* u) {
+  if (failing_uri == u->uri) return ESP_FAIL;
   h->uris[u->uri] = *u;
   CHECK(int(h->uris.size()) <= h->config.max_uri_handlers);
   return ESP_OK;
@@ -214,7 +227,7 @@ command_dispatch::Result serial_mux_client_input(const char*, int) {
 }
 command_dispatch::Metrics serial_mux_dispatch_metrics() { return {}; }
 const char* serial_mux_uno_firmware() { return "matched"; }
-void wifi_setup_register(httpd_handle_t) {}
+esp_err_t wifi_setup_register(httpd_handle_t) { return failing_uri == "/wifi/" ? ESP_FAIL : ESP_OK; }
 
 // ---- Client side ----------------------------------------------------------
 static const std::string A(32, 'a'), B(32, 'b');
@@ -516,6 +529,81 @@ static void server_limits() {
   CHECK(!server(WS_PORT).config.lru_purge_enable);
   CHECK(server(WS_PORT).config.close_fn != nullptr);
 }
+// One retry interval, polled as often as loop() would.
+static void retry_interval() {
+  for (int i = 0; i < 10; ++i) { clock_us += SERVER_RETRY_MS * int64_t(100); servers_watchdog(); }
+}
+static bool running(int port) {
+  for (auto& s : servers) if (s->config.server_port == port) return true;
+  return false;
+}
+static void server_start_retry(int port) {
+  failing_port = port;
+  camera_runtime_init();
+  servers_init();
+  CHECK(servers.size() == 2 && !running(port) && start_calls == 3);
+  CHECK(Serial.last == (port == HTTP_PORT ? "web" : port == STREAM_PORT ? "stream" : "control"));
+  ws_network_pump(); // no control server yet
+  servers_watchdog();
+  CHECK(start_calls == 3); // not a busy loop
+  retry_interval();
+  CHECK(start_calls == 4); // the two running servers are left alone
+  failing_port = 0;
+  retry_interval();
+  CHECK(start_calls == 5 && servers.size() == 3 && running(port));
+  retry_interval();
+  CHECK(start_calls == 5 && ESP.restarts == 0);
+  CHECK(control_open(A));
+  CHECK(get(HTTP_PORT, "/health", "sid=" + A).req.body.find("\"server_retries\":2}") != std::string::npos);
+  disconnect_after(2);
+  CHECK(parts(stream(A).req.body).size() == 2);
+}
+static void partial_server_start() {
+  // A server without all its routes is stopped, then started again complete.
+  camera_runtime_init();
+  failing_uri = "/dispatch";
+  servers_init();
+  CHECK(servers.size() == 2 && !running(HTTP_PORT));
+  failing_uri = "/wifi/";
+  retry_interval();
+  CHECK(servers.size() == 2 && !running(HTTP_PORT));
+  failing_uri.clear();
+  retry_interval();
+  CHECK(servers.size() == 3 && server(HTTP_PORT).uris.count("/dispatch"));
+}
+static void server_restart_once() {
+  failing_port = STREAM_PORT;
+  camera_runtime_init();
+  servers_init();
+  CHECK(control_open(A));
+  for (int i = 0; i < SERVER_RETRIES_BEFORE_RESTART + 2; ++i) {
+    retry_interval();
+    httpd_req_t message{}; // an operator who is still there
+    message.method = HTTP_GET + 1; message.fd = CONTROL; message.handle = &server(WS_PORT);
+    ws_incoming = "{Heartbeat}";
+    CHECK(server(WS_PORT).uris["/ws"].handler(&message) == ESP_OK);
+    CHECK(ESP.restarts == 0);
+  }
+  // A dropped link leaves time to reconnect; the countdown then starts again.
+  control_close();
+  for (int i = 0; i < 5; ++i) retry_interval();
+  CHECK(ESP.restarts == 0);
+  CHECK(control_open(A));
+  servers_watchdog();
+  control_close();
+  for (int i = 0; i < 5; ++i) retry_interval();
+  CHECK(ESP.restarts == 0);
+  retry_interval();
+  CHECK(ESP.restarts == 1 && Serial.last == "server_start");
+  // The next boot sees the retained marker: it keeps trying without a reboot loop.
+  reset_reason = ESP_RST_SW;
+  camera_runtime_init();
+  for (int i = 0; i < SERVER_RETRIES_BEFORE_RESTART + 2; ++i) retry_interval();
+  CHECK(ESP.restarts == 1);
+  failing_port = 0;
+  retry_interval();
+  CHECK(servers.size() == 3);
+}
 
 int main(int argc, char** argv) {
   const std::map<std::string, std::function<void()>> all{
@@ -527,7 +615,12 @@ int main(int argc, char** argv) {
     {"snapshots", snapshots}, {"busy_camera", busy_camera},
     {"capture_stall", [] { stalled(true); }}, {"send_stall", [] { stalled(false); }},
     {"idle_control_expires", idle_control_expires}, {"camera_retry", camera_retry},
-    {"camera_settings", camera_settings}, {"server_limits", server_limits}};
+    {"camera_settings", camera_settings}, {"server_limits", server_limits},
+    {"web_server_retry", [] { server_start_retry(HTTP_PORT); }},
+    {"stream_server_retry", [] { server_start_retry(STREAM_PORT); }},
+    {"control_server_retry", [] { server_start_retry(WS_PORT); }},
+    {"partial_server_start", partial_server_start},
+    {"server_restart_once", server_restart_once}};
   if (argc == 1) { for (const auto& s : all) std::cout << s.first << '\n'; return 0; }
   CHECK(all.count(argv[1]));
   all.at(argv[1])();

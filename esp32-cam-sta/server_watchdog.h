@@ -7,13 +7,14 @@
 // including reading the injected clock, linearize inside the SAME short lock.
 // Never call the camera, networking, logging or restart functions under it.
 namespace server_watchdog {
-enum class Reason : uint8_t { none, capture_timeout, send_timeout, camera_errors, net_timeout };
+enum class Reason : uint8_t { none, capture_timeout, send_timeout, camera_errors, net_timeout, server_start };
 inline const char* name(Reason r) {
   switch (r) {
     case Reason::capture_timeout: return "capture_timeout";
     case Reason::send_timeout:    return "send_timeout";
     case Reason::camera_errors:   return "camera_errors";
     case Reason::net_timeout:     return "net_timeout";
+    case Reason::server_start:    return "server_start";
     default:                      return "none";
   }
 }
@@ -23,7 +24,7 @@ inline const char* name(Reason r) {
 // attributed to the application watchdog.
 inline uint32_t encode(Reason r) { return 0x57444700u | uint32_t(r); }
 inline Reason decode(uint32_t marker, bool software_reset) {
-  if (!software_reset || marker <= encode(Reason::none) || marker > encode(Reason::net_timeout))
+  if (!software_reset || marker <= encode(Reason::none) || marker > encode(Reason::server_start))
     return Reason::none;
   return static_cast<Reason>(marker & 0xff);
 }
