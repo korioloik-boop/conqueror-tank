@@ -72,9 +72,11 @@ Both values must be whole-valued JSON numbers in −1..+1
 (`1`, `1.0` and `1e0` denote the same integer; fractions, booleans and strings are rejected). No magnitude, target angle, PID,
 velocity unit or automatic behavior is sent. UNO advances each requested
 axis toward its own calibrated limit with the **same** 45°/s ceiling and
-400°/s² acceleration at nominal 20 ms updates. A zero axis selects its
-current braking endpoint in full fixed-point precision; both zeros cancel
-manual direction and hold the resulting pulse destinations. At nominal full
+400°/s² acceleration at nominal 20 ms updates. An axis that
+was following a direction and now gets zero selects its current braking
+endpoint in full fixed-point precision. Zero does not touch an axis that is
+still moving to an explicit N5/N106 position, so panning during Center lets
+tilt finish centering. Both zeros end manual direction on both axes. At nominal full
 cruise the planned deceleration is 105 position units (2.1 degrees) over
 six ticks to rest; this is a planner property, not a guaranteed hardware
 stop distance or actual servo speed. At an endpoint the existing planner
@@ -84,8 +86,8 @@ reversal and no missed-tick catch-up rule. Servo channels remain attached.
 There is no need to set Center before accepting manual direction: the UNO
 already owns the internal position estimate. While directional input is
 active, the cockpit displays the last requested signs as arrows and dims
-its old position indicator. After release both absolute angles remain
-unknown (`—`) until an explicit N5 request; nothing is inferred from time,
+its old position indicator. After release the angle of each axis moved
+this way remains unknown (`—`) until an explicit N5 request; nothing is inferred from time,
 UART admission or a servo acknowledgement. Center and touch sliders still
 request absolute calibrated positions. N106 remains compatible.
 

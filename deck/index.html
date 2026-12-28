@@ -704,7 +704,11 @@ function sendCameraIntent(pan,tilt) {
   // Only sign is transmitted. The UNO owns all speed, braking and limits.
   // Renew one compact two-axis frame on each normal 150 ms camera tick.
   if(!send({N:123,D1:pan,D2:tilt})){halt(true);return false;}
-  cameraIntent={pan,tilt};panKnown=tiltKnown=false;drawTarget();return true;
+  cameraIntent={pan,tilt};
+  // An axis without a direction keeps its last requested angle.
+  if(pan)panKnown=false;
+  if(tilt)tiltKnown=false;
+  drawTarget();return true;
 }
 function setServo(axis,val) {
   if(!Number.isFinite(val) || !canPilot()) {drawTarget();return false;}

@@ -193,7 +193,7 @@ for(const [name,code,modifier] of [["w","KeyW","ctrlKey"],["s","KeyS","metaKey"]
 }
 key("w","KeyW");key("d","KeyD");assert.equal(last().N,122);
 assert.equal(key("Control","ControlLeft",false,false,{ctrlKey:true}),false);
-assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+driveNeutral();expectNoSend(()=>turnTick(500));
 expectNoSend(()=>key("w","KeyW",false,true)); // held before shortcut cannot restart
 key("Control","ControlLeft",true);
 expectNoSend(()=>key("d","KeyD",false,true));
@@ -215,7 +215,7 @@ key(" ","Space");assert.equal(last().N,100);assert(!run('pilotIntent'));
 key("w","KeyW");key("a","KeyA");
 const input={tagName:"INPUT"};
 document.activeElement=input;events.get("focusin")({target:input});
-assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+driveNeutral();expectNoSend(()=>turnTick(500));
 expectNoSend(()=>assert.equal(key("w","KeyW",false,false,{target:input}),false));
 document.activeElement=null;
 expectNoSend(()=>key("a","KeyA",false,true)); // focus restoration is not a new press
@@ -250,6 +250,7 @@ key("ArrowUp","ArrowUp",true);look(0,0); // immediate all-axis release
 expectNoSend(()=>tick(150));assert.equal(element("tiltRead").textContent,"—");
 run('centerCamera()');
 element("feed").mousemove({movementX:3,movementY:0});tick(150);look(-1,0);
+assert.deepEqual(Array.from(run('[panKnown,tiltKnown]')),[false,true]); // tilt still goes to Center
 run('centerCamera()');assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
 element("feed").mousemove({movementX:900,movementY:0});tick(150);look(-1,0);
 tick(200);look(0,0);expectNoSend(()=>tick(150));

@@ -90,20 +90,26 @@ struct PanTilt {
   Axis pan{PanMin, PanMax};
   Axis tilt{TiltMin, TiltMax};
   uint32_t last = 0, lastIntent = 0;
-  bool directional = false;
+  bool panDirectional = false, tiltDirectional = false;
+  bool directional() const { return panDirectional || tiltDirectional; }
   void begin(int16_t angle, uint32_t now) {
-    pan.begin(angle); tilt.begin(angle); last = now; directional = false;
+    pan.begin(angle); tilt.begin(angle); last = now;
+    panDirectional = tiltDirectional = false;
   }
   void stopDirectional() {
-    if (!directional) return;
-    directional = false;
-    pan.hold(); tilt.hold();
+    direct(pan, panDirectional, 0); direct(tilt, tiltDirectional, 0);
+  }
+  // A zero only ends a direction this axis was following. A finite N5/N106
+  // move (for example Center) on the other axis keeps going to its target.
+  static void direct(Axis& axis, bool& active, int8_t dir) {
+    if (dir || active) axis.direction(dir);
+    active = dir != 0;
   }
   void manual(int8_t p, int8_t t, uint32_t now) {
     if (!validIntent(p,t)) return;
     if (!p && !t) { stopDirectional(); return; }
-    directional = true; lastIntent = now;
-    pan.direction(p); tilt.direction(t);
+    lastIntent = now;
+    direct(pan, panDirectional, p); direct(tilt, tiltDirectional, t);
   }
   void set(uint8_t id, int16_t angle) {
     if (id < 1 || id > 3) return;
@@ -124,7 +130,7 @@ struct PanTilt {
     }
   }
   bool update(uint32_t now) {
-    if (directional && uint32_t(now - lastIntent) >= IntentTtlMs) stopDirectional();
+    if (directional() && uint32_t(now - lastIntent) >= IntentTtlMs) stopDirectional();
     if (now - last < PeriodMs) return false;
     last = now;
     // Never replay missed ticks after a slow sensor/serial iteration.

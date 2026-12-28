@@ -199,10 +199,10 @@ static void camera_and_drive_domains() {
   submit(s,bodyDrive(),10);pump(s,w,11);submit(s,cameraNeutral(),12);pump(s,w,13);
   assert(w.sent.back().kind==Kind::CameraNeutral && w.priority.back() && s.metrics().intent);
   submit(s,keep(),14);pump(s,w,15);assert(w.sent.back().kind==Kind::Keepalive);
-  // Latest direction replaces an earlier waypoint, whereas explicit position
-  // replaces pending direction and retains the N5 ordering contract.
-  submit(s,pan(),16);assert(s.submit(lookB(),4,17).replaced==1);
-  assert(s.submit(both(),4,18).replaced==1);pump(s,w,19);
+  // A direction keeps an earlier explicit position (it may own the other axis),
+  // whereas explicit position replaces pending direction and older positions.
+  submit(s,pan(),16);assert(s.submit(lookB(),4,17).replaced==0);
+  assert(s.submit(both(),4,18).replaced==2);pump(s,w,19);
   assert(w.sent.back().kind==Kind::Both && !s.metrics().camera_intent);
   submit(s,lookA(),20);pump(s,w,21);
   submit(s,driveNeutral(),22);submit(s,cameraNeutral(),23);submit(s,stop(),24);pump(s,w,25);
@@ -243,6 +243,13 @@ static void camera_absolute_survives_old_direction_lease() {
   pump(s,w,505);assert(w.sent.back().kind==Kind::CameraNeutral);
   pump(s,w,506);assert(w.sent.back().kind==Kind::Pan);
 }
+static void center_is_written_before_a_newer_direction() {
+  State s(stop(),driveNeutral(),cameraNeutral());Writer w;boot(s,w);
+  submit(s,both(),1);submit(s,lookA(),2);assert(s.submit(lookB(),4,3).replaced==1);
+  pump(s,w,4);assert(w.sent.back().kind==Kind::Both && s.metrics().camera_intent);
+  pump(s,w,5);assert(w.sent.back().kind==Kind::CameraLatest && s.metrics().camera_written);
+  pump(s,w,3+camera_intent_wire::LeaseMs);assert(w.sent.back().kind==Kind::CameraNeutral);
+}
 static void single_argument_diagnostics_compatibility() {
   State s(stop());Writer w;boot(s,w);
   submit(s,bodyDrive(),1);pump(s,w,2);
@@ -254,4 +261,4 @@ static void single_argument_diagnostics_compatibility() {
   assert(w.sent.back().kind==Kind::DriveNeutral);
   assert(!strcmp(w.sent.back().bytes,driveNeutral().bytes));
 }
-int main() { single_argument_diagnostics_compatibility(); camera_absolute_survives_old_direction_lease(); camera_and_drive_domains(); camera_lease_independence(); normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); body_intent_is_latest_target(); }
+int main() { center_is_written_before_a_newer_direction(); single_argument_diagnostics_compatibility(); camera_absolute_survives_old_direction_lease(); camera_and_drive_domains(); camera_lease_independence(); normal_targets(); normal_neutral_and_session_close(); ordinary_timing(); mixed_workload(); heading_hint_is_a_target_not_a_mode(); body_intent_is_latest_target(); }

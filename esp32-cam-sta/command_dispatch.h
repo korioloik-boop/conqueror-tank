@@ -206,6 +206,9 @@ public:
       if(kind==Kind::CameraLatest)camera_written_=true;
       else if(camera(kind))camera_intent_=camera_written_=false;
       finish(queue_[index],Outcome::Written);erase(index);
+      // A direction queued behind that finite move keeps its own lease.
+      if(camera(kind))for(uint8_t i=0;i<count_;++i)
+        if(queue_[i].kind==Kind::CameraLatest)camera_intent_=true;
     }
     else ++m_.writer_waits;
   }
@@ -283,9 +286,9 @@ private:
         if(old.kind==Kind::DriveDiscrete)break;
         replace=old.kind==Kind::DriveLatest;
       } else if(f.kind==Kind::CameraLatest) {
-        // A two-axis direction replaces earlier camera requests. No stale
-        // waypoint may execute after a newer manual direction is accepted.
-        replace=camera(old.kind);
+        // Replace only an older direction. A pending N5/N106 is still written
+        // first: this direction may leave one of its axes alone (Center + pan).
+        replace=old.kind==Kind::CameraLatest;
       } else if(absoluteCamera(f.kind)) {
         if(old.kind==Kind::CameraLatest)replace=true;
         else if(old.kind==Kind::CameraRelative ||

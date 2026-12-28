@@ -32,7 +32,9 @@ a notice for an old connection cannot be relabelled for its replacement.
 - N120/N102/N122 absolute manual targets replace older pending absolute
   drive targets unless separated by a legacy discrete motion command.
   N122 stores its signed body demand unmodified; only the UNO mixes it.
-  N123 two-axis directional requests supersede earlier camera work; N5/N106
+  N123 two-axis directional requests supersede only an older pending N123.
+  A pending N5/N106 is written first, because a one-axis direction must not
+  drop the other axis of a request such as Center. N5/N106
   replaces pending direction and releases its local directional lease on
   handoff. N5 absolute camera targets replace earlier compatible targets, including
   both-axis targets; relative N106 steps and a both-axis request before
