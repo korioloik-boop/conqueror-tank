@@ -40,6 +40,7 @@ static SemaphoreHandle_t camera_mux = nullptr;
 static uint32_t last_init_attempt = 0;
 static bool servers_ready = false;  // loop task only
 static uint32_t last_server_attempt = 0;
+static uint32_t operator_seen_at = 0;
 static std::atomic<uint32_t> server_retries{0};
 
 static bool camera_lock() {
@@ -500,21 +501,27 @@ static bool start_missing_servers() {
 }
 
 void servers_init() {
-  last_server_attempt = millis();
+  last_server_attempt = operator_seen_at = millis();
   servers_ready = start_missing_servers();
 }
 
+static bool operator_present() { return watch.health().clients || session.legacyToken(); }
+
 static void retry_servers(uint32_t now) {
-  if (servers_ready || now - last_server_attempt < SERVER_RETRY_MS) return;
+  if (servers_ready) return;
+  // Checked on every poll: a short visit between two retries counts too.
+  if (operator_present()) operator_seen_at = now;
+  if (now - last_server_attempt < SERVER_RETRY_MS) return;
   last_server_attempt = now;
   if (server_retries.load() != UINT32_MAX) ++server_retries;
   servers_ready = start_missing_servers();
   if (servers_ready) { Serial.println("HTTP servers recovered"); return; }
   // When its task cannot be created, ESP-IDF 5.4 leaves the server's sockets
   // open, so its port stays taken until a restart. Restart once at most, and
-  // never under an operator: a partly working robot beats a reboot loop.
+  // never under an operator or right after a dropped link, so that a cockpit can
+  // reconnect: a partly working robot beats a reboot loop.
   if (server_retries.load() < SERVER_RETRIES_BEFORE_RESTART || previous_watchdog == wd::Reason::server_start ||
-      watch.health().clients || session.legacyToken()) return;
+      operator_present() || now - operator_seen_at < SERVER_RESTART_IDLE_MS) return;
   restart_marker = wd::encode(wd::Reason::server_start);
   Serial.printf("server watchdog: %s, restarting\n", wd::name(wd::Reason::server_start));
   ESP.restart();

@@ -72,7 +72,7 @@ is independent of video and HTTP activity.
 If the page, video or control server does not start at boot, or starts without all
 its routes, only that server is retried every 5 s; Serial names it and the error,
 and `/health` counts attempts in `server_retries`. After six failed retries the
-board restarts, but not while an operator is connected and not twice in a row:
+board restarts, but only after 30 s without an operator and not twice in a row:
 if the restart did not help, it keeps retrying with the servers that work.
 
 The marker survives the deliberate software reboot in RTC memory, not loss of
