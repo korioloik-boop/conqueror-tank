@@ -49,12 +49,19 @@ a notice for an old connection cannot be relabelled for its replacement.
 - Ordinary pending work expires after 500 ms, independently of other
   admission activity; an aged drive/renewal cancels intent and schedules
   STOP (drive-only neutral for N122, classic global STOP for legacy modes).
-  The ESP32 drive lease remains 1600 ms. N123 pending work expires after
+  The ESP32 drive lease is 700 ms for N122 and 1600 ms for other motion. N123 pending work expires after
   300 ms and its independent intent lease after 500 ms; camera expiry schedules
   camera-only neutral. A directional neutral or expired directional lease
   removes pending direction, not a separately accepted finite N5/N106.
   Neither stream nor ordinary traffic renews the other.
   The UNO has independent fallback leases; actual stopping latency is not measured.
+- **Lost frames:** a damaged frame is dropped by the UNO. An N120/N122 target
+  that the UNO has not confirmed within 100 ms is sent again, up to five times,
+  as long as it is the current one. Its reply id carries a number that changes
+  with every target, so a late reply to an older one does not count. A release
+  (N122 neutral) and N100 STOP have no such reply and are sent twice more, 40 ms
+  apart, unless the operator starts something new. `resent` in `/dispatch`
+  counts all of these frames.
 - A dedicated UART-only FreeRTOS writer task (5 ms nominal tick, 4096-byte
   task stack) owns all writes. It uses complete-frame capacity checks and
   paces ordinary handoffs by byte time; space for the largest canonical neutral frame

@@ -40,7 +40,9 @@ One byte takes about 1.04 ms. These are sizes, not measured latencies.
 - **Tags:** a message carries a one-byte id instead of the free-text `H`. The
   ESP32 keeps the last 32 tags and restores the text in the reply. The tags of
   the latest timed N2 and N7 sent to the UNO are kept until they are replaced, because their
-  replies may come much later.
+  replies may come much later. The upper three bits number the N120/N122
+  targets, so that a reply confirms one of them and not another. See
+  [lost frames](command-dispatch.md#policy-and-scheduling).
 - **Ranges:** the ESP32 checks values before encoding, since the generated
   encoder silently cuts bits. Loosely checked stock fields keep their old
   meaning: missing or out of range is 0. Text or `true` in a numeric field is

@@ -223,11 +223,12 @@ static void camera_lease_independence() {
   submit(s,bodyDrive(),1);pump(s,w,2);submit(s,lookA(),100);pump(s,w,101);
   pump(s,w,100+camera_intent_wire::LeaseMs);
   assert(w.sent.back().kind==Kind::CameraNeutral && s.metrics().intent && !s.metrics().camera_intent);
-  submit(s,lookB(),1500);pump(s,w,1501);
-  pump(s,w,1+LeaseMs);assert(w.sent.back().kind==Kind::DriveNeutral && s.metrics().camera_intent);
-  submit(s,lookA(),1650);pump(s,w,1651);assert(w.sent.back().kind==Kind::CameraLatest);
+  submit(s,lookB(),650);pump(s,w,651);
+  pump(s,w,1+ManualLeaseMs);assert(w.sent.back().kind==Kind::DriveNeutral && s.metrics().camera_intent);
+  submit(s,lookA(),750);pump(s,w,751);assert(w.sent.back().kind==Kind::DriveNeutral); // repeated release
+  pump(s,w,752);assert(w.sent.back().kind==Kind::CameraLatest);
   // Normal release leaves no queued directional command after its barrier.
-  submit(s,lookB(),1660);submit(s,cameraNeutral(),1661);pump(s,w,1662);
+  submit(s,lookB(),760);submit(s,cameraNeutral(),761);pump(s,w,762);
   assert(w.sent.back().kind==Kind::CameraNeutral && !s.metrics().pending);
 }
 static void camera_absolute_survives_old_direction_lease() {
@@ -257,7 +258,7 @@ static void single_argument_diagnostics_compatibility() {
   pump(s,w,503);
   assert(w.sent.back().kind==Kind::CameraNeutral);
   assert(!strcmp(w.sent.back().bytes,cameraNeutral().bytes));
-  pump(s,w,1601);
+  pump(s,w,701);
   assert(w.sent.back().kind==Kind::DriveNeutral);
   assert(!strcmp(w.sent.back().bytes,driveNeutral().bytes));
 }

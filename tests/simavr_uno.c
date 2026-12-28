@@ -92,6 +92,15 @@ int main(int argc,char **argv) {
     send("{\"H\":\"turn\",\"N\":122,\"D1\":500,\"D2\":50}");
     check(1,"ordinary manual turn accepted");
     reply_once("{turn_ok}");
+    run_ms(500);
+    check(1,"held body demand survives a short pause of the link");
+    send("{\"H\":\"t\",\"N\":121}");
+    run_ms(500);
+    check(1,"renewal keeps held body demand");
+    run_ms(350);
+    check(0,"held body demand ends 0.8 s after the last renewal");
+    send("{\"H\":\"turn2\",\"N\":122,\"D1\":500,\"D2\":50}");
+    check(1,"new explicit body demand after expiry");
     send("{\"N\":122,\"D1\":1,\"D2\":-1}");
     check(0,"quantized neutral body demand stops directly on UNO");
     send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");

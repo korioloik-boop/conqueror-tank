@@ -37,16 +37,16 @@ static void continuous_manual_heading() {
     // A normal slow 2 deg/s rotation, sampled every 20 ms, integrates to 2
     // degrees in 1 s. The old per-step 0.05-degree cutoff lost this entirely.
     for (uint32_t t=20;t<=1000;t+=20) h.sample(true,262,t,100,100);
-    target(h,1000,100,98);
+    target(h,1000,100,83); // 12 PWM for the angle, 5 for its history
     h.request(80,80,true);  // same intended direction, new speed
-    target(h,1000,80,78);
+    target(h,1000,80,63);
     h.request(-80,-80,true); // deliberate reversal clears old course
     target(h,1001,-80,-80);
     h.sample(true,262,1020,80,78); // previous direction still applied
     target(h,1020,-80,-80);
     h.sample(true,262,1400,0,0); // fresh reference only after previous ramp
     for (uint32_t t=1420;t<=2400;t+=20) h.sample(true,262,t,-80,-80);
-    target(h,2400,-78,-80);  // reverse swaps the slow side
+    target(h,2400,-63,-80);  // reverse swaps the slow side
 
     // A fresh direction request after deliberately unequal track commands
     // cannot retain the previous reference.
@@ -54,10 +54,14 @@ static void continuous_manual_heading() {
     assert(!h.requested());
     h.request(70,70,true);
     h.sample(true,-262,2420,70,50);
-    h.sample(true,-262,2440,70,70);
-    target(h,2440,70,70);
-    for(uint32_t t=2460;t<=3440;t+=20) h.sample(true,-262,t,70,70);
-    target(h,3440,68,70);
+    // The chassis still swings for a moment after the tracks agree again. That
+    // rotation is neither the new course nor an error to steer back from.
+    for(uint32_t t=2440;t<2620;t+=20) h.sample(true,-5240,t,70,70);
+    target(h,2619,70,70);
+    h.sample(true,-262,2620,70,70);
+    target(h,2620,70,70);
+    for(uint32_t t=2640;t<=3620;t+=20) h.sample(true,-262,t,70,70);
+    target(h,3620,53,70);
 }
 
 static void bounded_ramp() {
@@ -72,7 +76,7 @@ static void bounded_ramp() {
         int16_t a,b;
         assert(h.targets(t,a,b));
         assert(a>0 && b>0 && a<=40 && b<=40);
-        assert(a-b<=8 && b-a<=8); // trim at most 20% of the request
+        assert(a-b<=12 && b-a<=12); // trim at most 30% of the request
         const int16_t prevA=ramp.applied_a,prevB=ramp.applied_b;
         ramp.target(a,b,t);
         ramp.tick(t);
@@ -81,8 +85,8 @@ static void bounded_ramp() {
         assert(prevA-ramp.applied_a<=ManualDriveRamp::fall);
         assert(prevB-ramp.applied_b<=ManualDriveRamp::fall);
     }
-    target(h,1000,40,32);
-    assert(ramp.applied_a==40 && ramp.applied_b==32);
+    target(h,1000,40,28);
+    assert(ramp.applied_a==40 && ramp.applied_b==28);
     // Existing immediate STOP cancels both target and reference. No feedback
     // tick can energize either output in the absence of a new manual command.
     ramp.stop();
@@ -98,7 +102,7 @@ static void elapsed_time() {
     h.request(120,120,true);
     h.sample(true,262,start,120,120);
     for(uint32_t t=20;t<=1000;t+=20) h.sample(true,262,start+t,120,120);
-    target(h,start+1000,120,118);
+    target(h,start+1000,120,103);
     // Old cached sample isn't used outside the normal timing window. A
     // subsequent sample alone does not re-engage the cancelled reference.
     target(h,start+1061,120,120);
@@ -111,7 +115,31 @@ static void elapsed_time() {
     target(h,start+1100,120,120);
 }
 
+static void remembered_trim() {
+    HeadingAssist h;
+    h.request(100,100,true);
+    h.sample(true,0,0,0,0);
+    // Two degrees off for a while, then back on course: the trim that this
+    // chassis needs stays, although the angle error is gone.
+    h.sample(true,13100,20,100,100);
+    for(uint32_t t=40;t<=1020;t+=20) h.sample(true,0,t,100,100);
+    h.sample(true,-13100,1040,100,100);
+    target(h,1040,100,88);
+    // It never grows past the limit, so the opposite error acts at once.
+    h.sample(true,13100,1060,100,100);
+    for(uint32_t t=1080;t<=60000;t+=20) h.sample(true,0,t,100,100);
+    target(h,60000,100,70);
+    h.sample(true,-26200,60020,100,100);
+    target(h,60020,100,83);
+    // A new command after a release starts without it.
+    h.clear();
+    h.request(100,100,true);
+    h.sample(true,0,60040,0,0);
+    target(h,60040,100,100);
+}
+
 int main() {
+    remembered_trim();
     explicit_intent();
     continuous_manual_heading();
     bounded_ramp();

@@ -100,6 +100,8 @@ half PWM. #55 implemented continuous Arcade, inspired by WPILib's
 [DifferentialDrive::ArcadeDriveIK](https://github.com/wpilibsuite/allwpilib/blob/v2026.2.1/wpilibc/src/main/native/cpp/drive/DifferentialDrive.cpp).
 #57 moves the same radially scaled mixing law into UNO. The browser sends
 dimensionless signed forward/turn demand; it no longer sends track geometry.
+Within 10 degrees of straight up or down the stick means exactly straight;
+steering starts from zero at that edge.
 A gentle rightward deflection while moving forward progressively reduces
 the right track without the old sector jump; X alone requests rotation.
 There is integer transport/PWM rounding and 150 ms analog coalescing.
@@ -135,14 +137,14 @@ steering request after its source is released.
   no more often than 150 ms, without a catch-up burst; key edges and cap
   changes retain immediate submission. A busy browser can delay an intermediate
   update; the elapsed-time calculation never creates a sequence of late targets.
-  A pending turn last updated 1500 ms or more ago is stale: stop and
+  A pending turn last updated 500 ms or more ago is stale: stop and
   require fresh key input instead of sending a new body demand.
 - With W/S held, full A/D deflection is limited to the old 3:1 forward/turn
   body-vector ratio (approximately 2:1 outer/inner track target), with the
   same selected radial cap. A/D alone requests a pivot with its magnitude
-  increasing to the cap. The established keyboard rear-path steering remains:
-  S+A requests nose-right while reversing, unlike the gamepad's nose-yaw
-  convention. Neither convention changes the command protocol.
+  increasing to the cap. Left always turns the nose, and so the camera
+  picture, to the left: with W, with S and on the spot, the same for keyboard,
+  touch arrows and gamepad.
 - Releasing A/D returns to zero turn on that event; releasing the last
   movement key sends STOP immediately. Opposing directions cancel their axis,
   and a new or reversed effective turn starts fresh. No decaying residual

@@ -111,6 +111,7 @@ jobs:
           tools/test_uno_led_simavr.sh
           tools/test_uno_peripheral_simavr.sh
           tools/test_uno_mismatch_simavr.sh
+          tools/test_uno_heading_simavr.sh
       - name: Set up the ESP core
         if: matrix.family == 'esp32'
         run: make setup TARGET=s3 PYTHON=python

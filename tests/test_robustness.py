@@ -204,6 +204,21 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda:p.STOP in self.commands,2)
         await ws.close()
 
+    async def test_held_manual_drive_expires_sooner(self):
+        ws=await self.peer(self.A,deck=True)
+        body='{"N":122,"D1":500,"D2":0}'
+        await ws.send_str(body);await until(lambda:body in self.commands)
+        # Short hiccups of the network do not stop the robot.
+        for _ in range(3):
+            await asyncio.sleep(.4)
+            await ws.send_str('{"N":121}')
+        self.assertNotIn(p.DRIVE_NEUTRAL,self.commands)
+        start=asyncio.get_running_loop().time()
+        await until(lambda:p.DRIVE_NEUTRAL in self.commands,2)
+        self.assertLess(asyncio.get_running_loop().time()-start,1.0)
+        self.assertNotIn(p.STOP,self.commands)
+        await ws.close()
+
     async def test_manual_body_demand_proxy_and_neutral(self):
         ws=await self.peer(self.A,deck=True)
         forward='{"N":122,"D1":500,"D2":0,"G":1}'

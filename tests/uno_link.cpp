@@ -165,7 +165,7 @@ static void tag_table() {
     assert(t.id("d") == d); // recently used
   }
   assert(!strcmp(t.text(drive), "long drive") && !strcmp(t.text(light), "long light"));
-  assert(!t.text(200) && !Tags().text(0));
+  assert(!Tags().text(200) && !Tags().text(0));
 }
 static std::string feed(Link& link, const cd::Frame& f, uint32_t now) {
   char text[128];

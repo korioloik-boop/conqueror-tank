@@ -111,11 +111,9 @@ Touch and fully deflected virtual keyboard diagonals use forward-to-turn
 ratio 3:1, preserving the old
 2:1 full/half inner/outer pair to within one PWM code (old inner-pair
 floor versus uniform nearest rounding); all 0..255 selected caps were
-verified exactly. Specifically the reverse diagonal keyboard/touch
-buttons preserve their original rear-path steering convention (back-left:
-negative forward, positive turn); this is distinct from the continuously
-steerable gamepad's nose-yaw direction, where X-right always requests
-nose-right even in reverse. No user mapping was silently inverted.
+verified exactly. Positive turn means nose-right for every input device, in
+reverse too. Until the owner decided otherwise, keyboard and touch reverse
+diagonals steered the rear instead, opposite to the gamepad.
 The keyboard virtual turn increases only while A/D is held and immediately
 clears on release or cancellation; see
 [the explicit input policy](../COCKPIT.md#virtual-keyboard-joystick-59).

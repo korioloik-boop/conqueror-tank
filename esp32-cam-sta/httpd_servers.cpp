@@ -172,12 +172,12 @@ static esp_err_t dispatch_handler(httpd_req_t *req) {
   if(!authorized(req))return ESP_OK;
   HttpPermit permit(req);if(!permit.token)return session_conflict(req);
   const auto m=serial_mux_dispatch_metrics();
-  char out[720];
+  char out[760];
   const int n=snprintf(out,sizeof(out),
     "{\"accepted\":%lu,\"busy\":%lu,\"invalid\":%lu,\"not_owner\":%lu,\"no_intent\":%lu,"
     "\"written\":%lu,\"superseded\":%lu,\"cancelled\":%lu,\"expired\":%lu,\"pending\":%u,"
     "\"high_water\":%u,\"stop_requests\":%lu,\"stop_written\":%lu,\"stop_pending\":%s,"
-    "\"intent\":%s,\"motion_written\":%s,\"writer_waits\":%lu,\"last_written_ticket\":%lu,"
+    "\"intent\":%s,\"motion_written\":%s,\"writer_waits\":%lu,\"last_written_ticket\":%lu,\"resent\":%lu,"
     "\"notices_dropped\":%lu,\"rejected_uno_firmware\":%lu,\"uno_firmware\":\"%s\"}",
     (unsigned long)m.accepted,(unsigned long)m.busy,(unsigned long)m.invalid,
     (unsigned long)m.not_owner,(unsigned long)m.no_intent,(unsigned long)m.written,
@@ -185,7 +185,7 @@ static esp_err_t dispatch_handler(httpd_req_t *req) {
     unsigned(m.pending),unsigned(m.high_water),(unsigned long)m.stop_requests,
     (unsigned long)m.stop_written,m.stop_pending?"true":"false",m.intent?"true":"false",
     m.motion_written?"true":"false",(unsigned long)m.writer_waits,
-    (unsigned long)m.last_written_ticket,(unsigned long)m.notices_dropped,
+    (unsigned long)m.last_written_ticket,(unsigned long)m.resent,(unsigned long)m.notices_dropped,
     (unsigned long)m.uno_firmware,serial_mux_uno_firmware());
   if(n<0||size_t(n)>=sizeof(out))return ESP_FAIL;
   httpd_resp_set_type(req,"application/json");

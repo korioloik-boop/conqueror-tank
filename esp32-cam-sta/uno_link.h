@@ -20,7 +20,7 @@ namespace cd = command_dispatch;
 // dispatcher can coalesce them.
 class Tags {
 public:
-  static constexpr uint8_t Slots = 32;
+  static constexpr uint8_t SlotBits = 5, Slots = 1 << SlotBits;
   // N2 and N7 are acknowledged when their time is over, possibly minutes
   // later. The latest one of each kind sent to the UNO is never evicted.
   enum class Hold : uint8_t { Drive, Light };
@@ -37,14 +37,22 @@ public:
     used_[slot] = ++clock_;
     return slot;
   }
+  // The same id with a changing number in its unused upper bits. The UNO
+  // returns the id unchanged, so its OK names one particular drive target.
+  uint8_t numbered(const char* text) {
+    if (++number_ > 7) number_ = 1;
+    return uint8_t(id(text) | number_ << SlotBits);
+  }
   void hold(Hold kind, uint8_t id) { held_[uint8_t(kind)] = id; }
   const char* text(uint8_t id) const {
-    return id < Slots && used_[id] ? text_[id] : nullptr;
+    id &= Slots - 1;
+    return used_[id] ? text_[id] : nullptr;
   }
 private:
   char text_[Slots][cd::MaxPayload + 1] = {};
   uint32_t used_[Slots] = {};
   uint32_t clock_ = 0;
+  uint8_t number_ = 0;
   uint8_t held_[2] = {Slots, Slots};
 };
 
@@ -200,8 +208,13 @@ cd::Frame command(const Doc& doc, Tags& tags, bool matched) {
       // Legacy neutral remains global STOP; the two manual streams have
       // separate canonical domain-only neutral frames.
       if ((!d1.value || !d2.value) && (!d3.value || !d4.value)) return stopFrame(n);
-      return UNO_FRAME(Kind::DriveLatest, n, Tank, TANK, UART_OP_TANK, tags.id(h),
-                       uint8_t(d1.value), uint8_t(d3.value), uint8_t(d2.value), uint8_t(d4.value), gyro);
+      {
+        const uint8_t id = tags.numbered(h);
+        cd::Frame f = UNO_FRAME(Kind::DriveLatest, n, Tank, TANK, UART_OP_TANK, id,
+                                uint8_t(d1.value), uint8_t(d3.value), uint8_t(d2.value), uint8_t(d4.value), gyro);
+        f.confirm = id;
+        return f;
+      }
     case 121:
       return UNO_FRAME(Kind::Keepalive, n, Plain, PLAIN, UART_OP_KEEPALIVE);
     case manual_motion_wire::Opcode: {
@@ -212,8 +225,11 @@ cd::Frame command(const Doc& doc, Tags& tags, bool matched) {
         case manual_motion_wire::Kind::Neutral: return driveNeutralFrame();
         case manual_motion_wire::Kind::Drive: break;
       }
-      return UNO_FRAME(Kind::DriveLatest, n, Arcade, ARCADE, UART_OP_ARCADE, tags.id(h),
-                       int16_t(d1.value), int16_t(d2.value), gyro);
+      const uint8_t id = tags.numbered(h);
+      cd::Frame f = UNO_FRAME(Kind::DriveLatest, n, Arcade, ARCADE, UART_OP_ARCADE, id,
+                              int16_t(d1.value), int16_t(d2.value), gyro);
+      f.confirm = id;
+      return f;
     }
     case camera_intent_wire::Opcode: {
       const bool valid = d1.whole(-1, 1) && d2.whole(-1, 1);
@@ -269,8 +285,11 @@ public:
     const uint8_t* body = collector_.body();
     const bool ours = (body[0] & 7) == UARTPROTOCOL_VERSION;
     heard(ours ? Peer::Matched : Peer::OtherVersion, now);
+    if (ours && body[0] >> 3 == UART_OP_OK && length == BYTES_LENGTH_UART_TAGGED) confirmed_ = body[1];
     return ours ? reply(collector_.body(), length, tags, text, size) : 0;
   }
+  // Id of the last OK reply, once; 0 if there is none.
+  uint8_t takeConfirmed() { const uint8_t id = confirmed_; confirmed_ = 0; return id; }
   Peer peer() const { return peer_; }
   // Known to understand nothing but STOP. Silence alone is not proof: with a
   // broken UNO-to-ESP32 wire the commands still arrive.
@@ -333,7 +352,7 @@ private:
 
   uart_frame::Collector collector_;
   char old_[12] = {};
-  uint8_t oldUsed_ = 0, asked_ = 0;
+  uint8_t oldUsed_ = 0, asked_ = 0, confirmed_ = 0;
   bool started_ = false;
   Peer peer_ = Peer::Unknown;
   uint32_t heardAt_ = 0, probedAt_ = 0;

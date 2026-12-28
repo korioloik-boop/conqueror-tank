@@ -2,8 +2,8 @@
 
 This is the WPILib **TeleOp heading stabilization principle**, not a
 dependency on WPILib or a navigation feature. The operator still commands
-both tracks, speed and direction. The UNO can make a small proportional
-steering correction while an explicitly straight manual command is active.
+both tracks, speed and direction. The UNO can make a bounded
+proportional-integral steering correction while an explicitly straight manual command is active.
 It never starts motion, selects a waypoint, turns to a preset angle,
 extends a lease, or bypasses the existing PWM ramp/STOP path.
 
@@ -19,9 +19,12 @@ The optional checkbox **Use gyro for straight forward/reverse** in Controls
 & settings is off on every page load. Changing it stops the currently held
 drive; the operator makes a fresh input. If enabled, only explicitly
 straight forward/reverse input adds integer `"G":1` to N122. For Arcade
-Drive the horizontal stick component must be zero after the radial
-dead-zone mapping, **before transport quantization**. Even a small deliberate
-turn that rounds to zero turn demand removes the flag on the next normally
+Drive the stick must be within 10 degrees of straight forward or reverse
+(`GP_STRAIGHT`), because a thumb never holds it exactly upright. In that zone
+the turn demand is exactly zero, with or without assistance; from its edge to
+the diagonal the angle is stretched, so steering starts from zero without a
+jump. This is decided **before transport quantization**. Even a small
+deliberate turn beyond the zone that rounds to zero turn demand removes the flag on the next normally
 paced target. The UNO also requires N122 turn demand to be zero. Legacy
 N120 accepts G=1 only for equal nonzero signed targets, as before. The
 experimental UI no longer exposes independent gamepad control. It is not
@@ -49,15 +52,22 @@ camera, LED, Wi-Fi and diagnostics are unchanged.
 
 ## State, sampling and limits
 
-- Reuse the stock MPU6050 calibration and checked register access from
-  #34. Only after calibration is ready, one bias-corrected raw Z-rate
+- Reuse the checked register access from #34. The zero offset is the mean of
+  100 samples and is accepted only if they spread by less than about
+  1.5 degrees/s and the mean is within the sensor's +/-20 degrees/s range.
+  Switched on in someone's hand, the robot therefore waits until it stands
+  still. While it stays in standby, the offset is measured again every 2 s to
+  follow temperature drift; a window with movement is dropped. A perfectly
+  constant slow rotation cannot be told from an offset. Only after calibration is ready, one bias-corrected raw Z-rate
   read is scheduled per 20 ms while the explicit request is eligible.
   The existing AVR Wire 2.5 ms *internal wait* timeout remains; the
   control tick never makes I2C calls or stops the motors for sampling.
 - Capture the relative heading reference from fresh samples only when
   the applied tracks agree in the intended direction (or are both
   zero). In particular, a previous deliberate turn/reversal is not
-  captured once and pursued during a later unrelated command. A same-direction
+  captured once and pursued during a later unrelated command. After such a
+  turn the course is taken 200 ms after the tracks agree again, because the
+  chassis still swings for a moment. A same-direction
   speed change retains the reference. Reversal and disabling clear it.
 - Estimate change of yaw by integrating bias-corrected raw rate using
   elapsed sample time. The existing legacy yaw function's per-sample
@@ -65,13 +75,15 @@ camera, LED, Wi-Fi and diagnostics are unchanged.
   to 5 degrees/s). This independent relative estimate accumulates before
   rounding to degrees instead; it does not reuse an old integrated yaw or
   change legacy mode logic. It uses no heap allocation.
-- A conservative nominal P term of 1 PWM unit per degree suggests
-  steering. It slows only one side, with maximum trim of 20% of
-  requested PWM or 24 units, whichever is less; it never raises
+- 6 PWM units per degree plus 6 per degree and second suggest steering. The
+  integral part remembers the trim that unequal motors need; with a
+  proportional part alone (formerly 1 unit per degree) the robot had to
+  stay several degrees off course to get that trim. The integral starts from
+  zero with every new course. Assistance slows only one side, by at most 30% of
+  the requested PWM or 64 units, whichever is less; it never raises
   either target above the requested cap or reverses a track. The
   existing 20 ms ramp and its increase/decrease/reversal limits apply
-  to these suggestions exactly as to direct commands. No PID integral
-  term, minimum PWM, automatic acceleration pulse or tracking of
+  to these suggestions exactly as to direct commands. No minimum PWM, automatic acceleration pulse or tracking of
   an external object is involved.
 - If the gyro is not calibrated/readable, a sample gap/age exceeds
   60 ms, or the relative yaw error leaves the small assistance domain
@@ -125,6 +137,28 @@ straightness, especially across a long drive or uneven terrain.
   and substantial device-specific zero-rate offset. Stationary
   calibration is retained rather than assuming an offset.
 
+## Chassis model
+
+`tests/straight_drive.cpp` puts the actual gyro driver, assistance and ramp
+into a simple simulated chassis. 2,400 runs over 3 m at 40-100% PWM, both ways,
+draw random motor strength (+/-8% per track), dead zones (45-70 PWM, up to 8
+apart), response lag, yaw disturbances, gyro noise and offset drift:
+
+| | Runs within 15 cm of the line |
+| --- | ---: |
+| No assistance | 167 |
+| Former assistance (P 1/degree, 24 PWM), same gyro offset | 669 |
+| This assistance | 2,400 (worst 5 cm) |
+
+`tools/test_uno_heading_simavr.sh` runs the compiled production firmware
+against one such chassis through its real motor pins and I2C bus.
+
+All chassis numbers are **assumptions**. The model shows that the logic is
+sound and tolerant, not how straight this robot will drive. A sensor mounted
+the other way round would steer the wrong way until the 30 degree limit ends
+assistance; the model checks that this stays within the requested PWM. The
+sign and gains need one check on the robot, so the option stays off by default.
+
 ## Verification without physical hardware
 
 The pure heading state and actual ramp are exercised together in host tests.
@@ -151,9 +185,10 @@ tools/test_uno_simavr.sh
 tools/test_uno_camera_simavr.sh
 tools/test_uno_led_simavr.sh
 tools/test_uno_peripheral_simavr.sh
+tools/test_uno_heading_simavr.sh
 ```
 
-Baseline cccf16141a73 (identical UNO source in e216157), same pinned AVR toolchain:
+Figures of the original change (#54). Baseline cccf16141a73 (identical UNO source in e216157), same pinned AVR toolchain:
 
 | | Baseline | This change | Delta |
 | --- | ---: | ---: | ---: |
