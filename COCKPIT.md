@@ -142,9 +142,11 @@ steering request after its source is released.
   stays off while either A/D key is held, even when both cancel or a very small
   input would round to zero turn.
 - Ctrl/Meta/Alt/AltGraph combinations and IME composition cannot issue drive
-  commands. If keyboard piloting was active, they clear the held input and
-  STOP without intercepting the native shortcut. Focusing editable controls,
-  page blur/hide and link/profile changes likewise cancel the input.
+  commands. If keyboard piloting was active, they release the held keys, as if
+  the operator let go, without intercepting the native shortcut. Focusing an
+  editable control does the same. Neither is a STOP: a running Line, Obstacle
+  or Follow mode and mouse capture continue. Page blur/hide and link/profile
+  changes still stop everything.
   A repeated key event after a reset cannot rearm motion; a fresh key press
   is required. Space remains the explicit unmodified global STOP shortcut.
 
