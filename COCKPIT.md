@@ -2,7 +2,9 @@
 
 The same self-contained page is served by the ESP32 and host proxy. No CDN,
 external fonts, app installation or private photographs are used. The camera
-image is central; the orientation diagram is an SVG illustration of the robot.
+image is central; a small SVG compass of the robot sits in its top-right corner.
+The compass shows pan only: tilt has no on-screen indicator. A side arrow lights
+while a pan direction is requested, and the sector dims when the angle is unknown.
 It displays **last requested** absolute position or direction, not feedback
 from the servos. A new page or a directional move has unknown absolute angles.
 **Center** and touch sliders request absolute N5 angles; manual direction
@@ -35,7 +37,7 @@ independent lease in the proxy, ESP32 and UNO.
 | DualShock 4, Arcade | Standard left stick: Y sets forward/reverse, X sets turn. Both tracks vary continuously with the input outside the dead zone. | Standard right stick chooses direction, not camera speed. |
 | Touch | Hold an arrow in Controls & settings; release or cancel to stop. +/− controls cap. | Absolute target sliders. |
 
-In gamepad mode the bar beside the chassis shows the commanded maximum radial
+In gamepad mode the vertical bar to the right of the compass shows the commanded maximum radial
 PWM, returning to empty on neutral. For keyboard/touch it shows the selected
 maximum PWM, not a speed/RPM measurement. All manual UI profiles send
 [N122 normalized body intent](docs/manual-motion-intent.md); the UNO owns
