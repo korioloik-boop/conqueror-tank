@@ -1,6 +1,8 @@
 // Framing shared by the UNO and ESP32 firmware. Edit protocol/uart_frame.h,
 // then run tools/gen_protocol.py; the copies in the sketches are generated.
-#pragma once
+// An include guard rather than #pragma once: host tests include both copies.
+#ifndef CONQUEROR_UART_FRAME_H
+#define CONQUEROR_UART_FRAME_H
 #include <stddef.h>
 #include <stdint.h>
 
@@ -83,3 +85,4 @@ private:
   bool overflow_ = false;
 };
 }
+#endif
