@@ -13,6 +13,13 @@ constexpr uint8_t Capacity = 8;
 constexpr uint8_t NoticeCapacity = 16;
 constexpr uint32_t PendingMs = 500;
 constexpr uint32_t LeaseMs = 1600;
+// N122 is what an operator holds right now, renewed every 150 ms. Losing the
+// link must end it sooner than an autonomous or legacy timed command.
+constexpr uint32_t ManualLeaseMs = 700;
+// A drive target the UNO did not confirm is sent again; a release or STOP,
+// which has no useful confirmation, is simply sent three times.
+constexpr uint32_t ConfirmMs = 100, RepeatMs = 40;
+constexpr uint8_t MaxResends = 5, StopRepeats = 2;
 constexpr uint32_t CameraPendingMs = 300;
 constexpr int Nobody = -1;
 
@@ -53,6 +60,7 @@ struct Result {
 struct Frame {
   Kind kind = Kind::Invalid;
   uint8_t opcode = 0, len = 0;
+  uint8_t confirm = 0; // id in the UNO's OK reply, 0 if the target has none
   char bytes[MaxPayload+1] = {};
   uint32_t at = 0, ticket = 0, generation = 0;
   bool assign(Kind type,uint8_t op,const char* data,size_t n) {
@@ -81,7 +89,7 @@ struct Metrics {
   uint32_t accepted=0, busy=0, invalid=0, not_owner=0, no_intent=0, uno_firmware=0;
   uint32_t written=0, superseded=0, cancelled=0, expired=0;
   uint32_t stop_requests=0, stop_written=0, notices_dropped=0, writer_waits=0;
-  uint32_t last_written_ticket=0;
+  uint32_t last_written_ticket=0, resent=0;
   uint8_t pending=0, high_water=0;
   bool stop_pending=false, intent=false, motion_written=false;
   bool camera_intent=false, camera_written=false;
@@ -153,6 +161,9 @@ public:
     uint8_t replaced=coalesce(f);
     if (count_==Capacity) return reject(Status::Busy,f.opcode);
     admit(f,now);
+    // A repeated release must not end what the operator starts after it. A
+    // repeated STOP also ends camera moves, lights and modes.
+    if (drive(f.kind) || (repeat_.kind==Kind::Stop && f.kind!=Kind::Query)) repeats_=0;
     queue_[count_++]=f;
     if (drive(f.kind)) { intent_=true; last_intent_=now; arcade_drive_=f.opcode==122; }
     if (f.kind==Kind::CameraLatest) { camera_intent_=true; last_camera_=now; }
@@ -167,6 +178,7 @@ public:
     age(now);
     if (stop_pending_) {
       if (write(stop_,true)) {
+        repeat(stop_,now);
         ++m_.stop_written;
         if(stop_.ticket) finish(stop_,Outcome::Written);
         stop_pending_=false;
@@ -176,11 +188,18 @@ public:
     // Domain-specific release barriers cannot be blocked by ordinary work or
     // cancel unrelated explicit motor/camera input. Global STOP remains first.
     if(drive_neutral_pending_) {
-      if(writeNeutral(drive_neutral_,drive_neutral_pending_,write))motion_written_=false;
+      if(writeNeutral(drive_neutral_,drive_neutral_pending_,write)) {
+        motion_written_=false;repeat(drive_neutral_,now);
+      }
       return;
     }
     if(camera_neutral_pending_) {
       if(writeNeutral(camera_neutral_,camera_neutral_pending_,write))camera_written_=false;
+      return;
+    }
+    if(repeats_&&uint32_t(now-repeat_at_)>=RepeatMs) {
+      if(write(repeat_,true)){--repeats_;repeat_at_=now;++m_.resent;}
+      else ++m_.writer_waits;
       return;
     }
     // A changed drive target must precede any lease renewal. Otherwise a
@@ -189,11 +208,20 @@ public:
     for(uint8_t i=0;i<count_;++i) if(drive(queue_[i].kind)) {
       if(write(queue_[i],false)) {
         motion_written_=true;
+        unconfirmed_=queue_[i];resends_=0;confirm_at_=now;
         finish(queue_[i],Outcome::Written);erase(i);
         // Handoff of a motion command itself arms the UNO's lease, so an
         // earlier waiting heartbeat is redundant (and counted explicitly).
         if(keep_pending_){finish(keep_,Outcome::Superseded);keep_pending_=false;}
       }else ++m_.writer_waits;
+      return;
+    }
+    // Without this, one damaged frame would leave the previous target in
+    // effect for as long as the operator holds the new one.
+    if(intent_&&motion_written_&&unconfirmed_.confirm&&resends_<MaxResends&&
+       uint32_t(now-confirm_at_)>=ConfirmMs) {
+      if(write(unconfirmed_,false)){++resends_;confirm_at_=now;++m_.resent;}
+      else ++m_.writer_waits;
       return;
     }
     if(intent_&&motion_written_&&keep_pending_) {
@@ -216,6 +244,11 @@ public:
         if(queue_[i].kind==Kind::CameraLatest)camera_intent_=true;
     }
     else ++m_.writer_waits;
+  }
+
+  // The UNO executed the target with this id.
+  void confirmed(uint8_t id) {
+    if(id&&id==unconfirmed_.confirm)unconfirmed_.confirm=0;
   }
 
   // Bounded generation-tagged exceptional outcomes for the network worker.
@@ -251,6 +284,11 @@ private:
   bool writeNeutral(Frame& slot,bool& pendingFlag,Writer& write) {
     if(!write(slot,true)){++m_.writer_waits;return false;}
     ++m_.stop_written;if(slot.ticket)finish(slot,Outcome::Written);pendingFlag=false;return true;
+  }
+  void repeat(const Frame& f,uint32_t now) {
+    repeat_=f;repeat_at_=now;
+    repeats_=f.opcode==110?0:StopRepeats; // N110 has its own tagged reply
+    unconfirmed_.confirm=0;
   }
   void water(){if(pending()>m_.high_water)m_.high_water=pending();}
   Result reject(Status s,uint8_t n) {
@@ -315,6 +353,7 @@ private:
       finish(queue_[i],Outcome::Cancelled);erase(i);
     }
     if(keep_pending_){finish(keep_,Outcome::Cancelled);keep_pending_=false;}
+    unconfirmed_.confirm=0;
   }
   void cancelCameraDirectionPending() {
     // A hold/expired directional lease must not erase a fresh, finite
@@ -326,7 +365,7 @@ private:
   }
   void cancelPending() {
     for(uint8_t i=0;i<count_;++i)finish(queue_[i],Outcome::Cancelled);
-    count_=0;
+    count_=0;unconfirmed_.confirm=0;
     if(keep_pending_){finish(keep_,Outcome::Cancelled);keep_pending_=false;}
     if(drive_neutral_pending_&&drive_neutral_.ticket)finish(drive_neutral_,Outcome::Cancelled);
     if(camera_neutral_pending_&&camera_neutral_.ticket)finish(camera_neutral_,Outcome::Cancelled);
@@ -361,7 +400,7 @@ private:
     if(keep_pending_&&uint32_t(now-keep_.at)>=PendingMs) {
       finish(keep_,Outcome::Expired);keep_pending_=false;staleDrive=true;
     }
-    if(staleDrive||(intent_&&uint32_t(now-last_intent_)>=LeaseMs)) {
+    if(staleDrive||(intent_&&uint32_t(now-last_intent_)>=(arcade_drive_?ManualLeaseMs:LeaseMs))) {
       // N122 is the independent manual stream. Preserve historical global
       // STOP semantics for legacy drive modes and all connection revocation.
       if(arcade_drive_)revokeDrive();else {revoke();return;}
@@ -374,6 +413,9 @@ private:
   bool keep_pending_=false,stop_pending_=false,intent_=false,motion_written_=false;
   bool drive_neutral_pending_=false,camera_neutral_pending_=false,arcade_drive_=false;
   bool camera_intent_=false,camera_written_=false;
+  Frame unconfirmed_, repeat_;
+  uint8_t resends_=0,repeats_=0;
+  uint32_t confirm_at_=0,repeat_at_=0;
   int owner_=Nobody;
   uint32_t generation_=0,last_intent_=0,last_camera_=0,next_ticket_=0;
   Notice notices_[NoticeCapacity];

@@ -37,8 +37,10 @@ has been flashed and no hardware has been operated in preparing these changes.
   library versions and size flags.
 
 Timing (software deadlines, not a certified stopping time): browser explicit
-renewal 350 ms; proxy owner expiration 1500 ms; ESP32 owner expiration 1600 ms;
-UNO remote motion expiration 1800 ms. Actual motor stopping time is not measured.
+renewal 150 ms; for manual N122 driving proxy expiration 600 ms, ESP32 700 ms and
+UNO 800 ms; for modes and legacy movement 1500, 1600 and 1800 ms. A pause of up
+to about 450 ms in the network therefore does not stop manual driving. Actual
+motor stopping time is not measured.
 Legacy TCP app heartbeat may renew only its own currently active lease.
 An arbitrary old client that sends a one-shot movement and keeps a connection
 alive without N121 will stop when the lease expires. The paired updated UNO, ESP,

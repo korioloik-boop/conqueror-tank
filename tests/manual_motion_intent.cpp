@@ -72,13 +72,13 @@ static void cardinal_and_radial() {
 static void keyboard_and_touch() {
   const double d=1/std::sqrt(10.0);
   const double forward[8]={1,-1,0,0,3*d,-3*d,3*d,-3*d};
-  const double turn[8]={0,0,-1,1,-d,d,d,-d};
+  const double turn[8]={0,0,-1,1,-d,-d,d,d};
   for(int pwm=0;pwm<=255;++pwm) {
     const int half=pwm/2;
     const Tracks expected[8]={{int16_t(pwm),int16_t(pwm)},{int16_t(-pwm),int16_t(-pwm)},
       {int16_t(pwm),int16_t(-pwm)},{int16_t(-pwm),int16_t(pwm)},
-      {int16_t(pwm),int16_t(half)},{int16_t(-pwm),int16_t(-half)},
-      {int16_t(half),int16_t(pwm)},{int16_t(-half),int16_t(-pwm)}};
+      {int16_t(pwm),int16_t(half)},{int16_t(-half),int16_t(-pwm)},
+      {int16_t(half),int16_t(pwm)},{int16_t(-pwm),int16_t(-half)}};
     for(int dir=0;dir<8;++dir) {
       const auto actual=manual_motion::mix(quantize(forward[dir]*pwm/255.0),
                                            quantize(turn[dir]*pwm/255.0));

@@ -141,6 +141,7 @@ void serial_mux_pump() {
       if(!rx_partial)rx_generation=network_transport::generation();
       rx_partial=c!=0;
       n=uno.feed(uint8_t(c),millis(),tags,text,sizeof(text));
+      dispatcher.confirmed(uno.takeConfirmed());
     }
     peer=uno.peer();
     xSemaphoreGive(tx_mux);

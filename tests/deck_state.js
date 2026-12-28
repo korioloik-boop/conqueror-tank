@@ -43,21 +43,22 @@ assert(!storage.has("gpmode"),"old independent gamepad preference is removed");
 WS.last.onopen(); WS.last.onmessage({data:'{link_up}'});
 assert.equal(sent.length,0,'opening as spectator does not send STOP');
 vm.runInContext('drive(1)',c);
+const KEEPALIVE=vm.runInContext('KEEPALIVE_MS',c);
 assert.equal(sent.length,0,'no drive with stale video');
 vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1)',c);
 assert.deepEqual(JSON.parse(sent.at(-1)),{H:'t',N:122,D1:502,D2:0});
-intervals.find(x=>x.ms===350).fn();
+intervals.find(x=>x.ms===KEEPALIVE).fn();
 assert.equal(JSON.parse(sent.at(-1)).N,121);
 events.get('blur')();
 assert.equal(JSON.parse(sent.at(-1)).N,100);
 const count=sent.length;
-intervals.find(x=>x.ms===350).fn();
+intervals.find(x=>x.ms===KEEPALIVE).fn();
 assert.equal(sent.length,count,'focus loss clears motion intent, no renewals');
 vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1)',c);
 WS.last.close();
 const after=sent.length;
 vm.runInContext("connect()",c);WS.last.onopen();WS.last.onmessage({data:'{link_up}'});
-intervals.find(x=>x.ms===350).fn();
+intervals.find(x=>x.ms===KEEPALIVE).fn();
 assert.equal(sent.length,after,'reconnect does not replay a held move');
 vm.runInContext('videoState(true,"VIDEO LIVE"); drive(1); lastDecoded=0; openedAt=performance.now()-5000',c);
 intervals.find(x=>x.ms===500).fn();
@@ -190,7 +191,7 @@ key("w","KeyW");key(" ","Space");assert.equal(last().N,100);expectNoSend(()=>key
 key("w","KeyW",true);key("s","KeyS",true);run('halt()');
 // At full virtual deflection all 16 held-key combinations agree with the
 // existing discrete compatibility mapping. Opposite directions cancel the
-// corresponding axis; reverse steering continues to describe the rear path.
+// corresponding axis; left turns the nose left in forward and in reverse.
 const dirs=[[6,2,8],[3,9,4],[5,1,7]];
 for(let mask=0;mask<16;mask++){
   const held=["N","S","W","E"].filter((_,i)=>mask&(1<<i));
@@ -201,6 +202,10 @@ for(let mask=0;mask<16;mask++){
   assert.equal(sample.forward,f);assert.equal(sample.turn,t);
   assert.deepEqual(Array.from(run("keyboardDemand(readKeyboardSnapshot(),1,128)")),
     Array.from(run(`directionDemand(${dirs[f+1][t+1]},128)`)));
+  // The gamepad agrees on the side, too.
+  const pad=JSON.parse(run(`JSON.stringify(driveDemand(straightStick(radialStick(${t},${-f}))))`));
+  const keys=Array.from(run("keyboardDemand(readKeyboardSnapshot(),1,128)"));
+  assert.deepEqual(pad.map(Math.sign),keys.map(Math.sign));
 }
 run('clearKeyboardDrive();selectedCap=50;renderSpeed()');
 // Pivot rises in the requested virtual axis; duplicate OS repeat does not
@@ -208,7 +213,7 @@ run('clearKeyboardDrive();selectedCap=50;renderSpeed()');
 key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-50});
 expectNoSend(()=>key("a","KeyA",false,true));
 expectNoSend(()=>turnTick(50));turnTick(100);assert(last().D1===0 && last().D2<-50 && last().D2>-502);
-const lateStart=sent.length;turnTick(1200);assert.equal(sent.length,lateStart+1);
+const lateStart=sent.length;turnTick(400);assert.equal(sent.length,lateStart+1);
 assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-502});
 // Opposing A/D cancel immediately; release one while the other is held
 // starts only the new direction, without carrying the previous magnitude.
@@ -216,12 +221,12 @@ key("d","KeyD");driveNeutral();
 expectNoSend(()=>turnTick(300));
 key("a","KeyA",true);assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:50});
 key("d","KeyD",true);driveNeutral();expectNoSend(()=>turnTick(500));
-// W/S is immediate even while A/D progresses. Reverse diagonals retain
-// the previous rear-path convention and never exceed the established cap.
+// W/S is immediate even while A/D progresses. Reverse diagonals turn
+// the nose to the same side and never exceed the established cap.
 key("s","KeyS");assert.deepEqual(last(),{H:"t",N:122,D1:-502,D2:0});
-key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:-502,D2:17});
-turnTick(300);assert.deepEqual(last(),{H:"t",N:122,D1:-476,D2:159});
-key("s","KeyS",true);assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-50});
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:-502,D2:-17});
+turnTick(300);assert.deepEqual(last(),{H:"t",N:122,D1:-476,D2:-159});
+key("s","KeyS",true);assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-502}); // same turn, now on the spot
 key("a","KeyA",true);driveNeutral();
 // Opt-in G belongs only to a truly straight held-key intent. Both opposite
 // steering keys still represent deliberate steering, not explicit straight.
@@ -362,9 +367,9 @@ assert.equal(run('radialStick(.24,.24).strength'),0);
 assert(run('radialStick(.3,.3).strength')>0);
 assert(!fs.readFileSync('deck/index.html','utf8').includes('id="gpmode"'),"only Arcade gamepad UI remains");
 // Check the previous discrete direction and cap convention (track math now
-// lives in the C++ test). Reverse diagonals preserve the original rear path.
-assert.deepEqual(Array.from(run('directionDemand(6,128)')),[-476,159]);
-assert.deepEqual(Array.from(run('directionDemand(8,128)')),[-476,-159]);
+// lives in the C++ test). Left turns the nose left in reverse, too.
+assert.deepEqual(Array.from(run('directionDemand(6,128)')),[-476,-159]);
+assert.deepEqual(Array.from(run('directionDemand(8,128)')),[-476,159]);
 assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.9,.01))')),{pan:-1,tilt:0});
 assert.deepEqual(JSON.parse(run('JSON.stringify(stickLook(.3,-.3))')),{pan:-1,tilt:-1});
 pads=[gp];expectNoSend(()=>poll()); // held stick on connect is not armed
@@ -598,7 +603,7 @@ regression("Neutral pad preserves an explicitly selected mode",()=>{
     run('modeClick('+mode+')');assert.equal(last().N,101);
     expectNoSend(()=>{poll();poll();});
     assert.equal(run("pilotIntent"),true);
-    intervals.find(x=>x.ms===350).fn();assert.equal(last().N,121);
+    intervals.find(x=>x.ms===KEEPALIVE).fn();assert.equal(last().N,121);
     gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
     gp.buttons[3].pressed=false;poll();poll();
   }

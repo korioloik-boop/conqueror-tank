@@ -241,6 +241,7 @@ STOP = '{"H":"t","N":100}'
 DRIVE_NEUTRAL = '{"N":122,"D1":0,"D2":0}'
 CAMERA_NEUTRAL = '{"N":123,"D1":0,"D2":0}'
 PILOT_TTL = 1.5
+MANUAL_TTL = .6  # N122, held by the operator and renewed every 150 ms
 CAMERA_TTL = .45
 
 def _command(data):
@@ -298,7 +299,7 @@ class Control:
             return False
 
     async def _expire(self,now):
-        if self.pilot and now-self.pilot_at>=PILOT_TTL:
+        if self.pilot and now-self.pilot_at>=(MANUAL_TTL if self.arcade else PILOT_TTL):
             self.pilot=False
             if self.arcade:
                 await self._send(DRIVE_NEUTRAL)

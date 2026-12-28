@@ -1693,7 +1693,7 @@ void ApplicationFunctionSet::HandleMessage(uint8_t op, uint8_t *body, uint8_t le
       break;
     }
     const auto tracks = manual_motion::mix(m.forward, m.turn);
-    remoteLease.arm(millis());
+    remoteLease.arm(millis(), RemoteLease::manual_ttl_ms);
     Application_ConquerorCarxxx0.Functional_Mode = CMD_ArcadeDrive;
     setMotor(tracks.a >= 0, uint8_t(manual_motion::magnitude(tracks.a)),
              tracks.b >= 0, uint8_t(manual_motion::magnitude(tracks.b)),
