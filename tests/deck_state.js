@@ -79,6 +79,54 @@ raf.pop()();
 run('displayFrame(jpegTest,videoEpoch); feed.onload(); document.hidden=true');
 raf.pop()();
 assert.equal(run('vd.presented'),1,'hidden and obsolete epochs do not count as presentation');
+
+// The parser must rebuild identical pictures wherever the network splits the
+// stream, including inside a header, its terminator or the JPEG markers.
+{
+  const jpeg = (n,fill) => Buffer.concat([Buffer.from([255,216]),Buffer.alloc(n,fill),Buffer.from([255,217])]);
+  const mjpegPart = (body,seq) => Buffer.concat([Buffer.from('\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: '+
+    body.length+(seq===undefined?'':'\r\nX-Frame-Sequence: '+seq)+'\r\n\r\n'),body]);
+  const parse = chunks => {
+    const parser = run('new MjpegParser()'), out = [];
+    for (const x of chunks) parser.push(new Uint8Array(x), (bytes,seq) => out.push([Buffer.from(bytes),seq]));
+    return out;
+  };
+  // Blank lines inside a picture are data, not the end of a header.
+  const pictures = [[jpeg(40,1),7],[Buffer.concat([jpeg(3,2),Buffer.from('\r\n\r\n'),jpeg(3,2)]),8],[jpeg(0,0),undefined]];
+  const blob = Buffer.concat(pictures.map(([body,seq]) => mjpegPart(body,seq)));
+  const expected = pictures.map(([body,seq]) => [body,seq ?? null]);
+  for (let i=0; i<=blob.length; i++) assert.deepEqual(parse([blob.subarray(0,i),blob.subarray(i)]),expected,'split at '+i);
+  for (const size of [1,2,3,7,64]) {
+    const chunks = [];
+    for (let i=0; i<blob.length; i+=size) chunks.push(blob.subarray(i,i+size));
+    assert.deepEqual(parse(chunks),expected,'chunks of '+size);
+  }
+  assert.deepEqual(parse([blob.subarray(0,-1)]),expected.slice(0,2),'an incomplete picture is not delivered');
+  const max = run('MAX_FRAME'), head = run('MAX_HEAD');
+  for (const text of ['Content-Length: 3','Content-Length: '+(max+1),'Content-Type: image/jpeg'])
+    assert.throws(() => parse([Buffer.from(text+'\r\n\r\n')]),/invalid frame length/);
+  const padded = n => Buffer.from('Content-Length: 4\r\nX: '.padEnd(n,'x')+'\r\n\r\n');
+  assert.equal(parse([padded(head),jpeg(0,0)]).length,1,'longest accepted header');
+  assert.throws(() => parse([padded(head+1)]),/video header limit/);
+}
+console.log('MJPEG parser: every split point, several pictures per chunk and size limits checked');
+
+// Sequence gaps count pictures lost before the tab, separately from busy drops.
+document.hidden=false;
+run('imageBusy=false; vd.seq=null; vd.missed=0; vd.busy=0');
+for (const seq of [10,11,14,15]) run('displayFrame(jpegTest,videoEpoch,'+seq+')');
+assert.deepEqual(Array.from(run('[vd.seq,vd.missed,vd.busy]')),[15,2,3]);
+run('displayFrame(jpegTest,videoEpoch,2); displayFrame(jpegTest,videoEpoch,3)');
+assert.deepEqual(Array.from(run('[vd.seq,vd.missed]')),[3,2],'a camera restart is not a loss');
+run('displayFrame(jpegTest,videoEpoch); displayFrame(jpegTest,videoEpoch,9)');
+assert.equal(run('vd.missed'),2,'unnumbered pictures are not compared');
+run('setDiagnostics(false); displayFrame(jpegTest,videoEpoch,50); setDiagnostics(true); displayFrame(jpegTest,videoEpoch,60)');
+assert.equal(run('vd.missed'),2,'pictures while the panel was closed are not losses');
+run('diagPrevious={last_sent_seq:61}; viewerSample()');
+assert.match(element('diagMore').textContent,/Last picture #60 · camera sent #61\nLost before viewer 2 · busy drops/);
+run('feed.onload(); diagPrevious=null; document.hidden=true');
+console.log('Frame sequence: gaps, restart, missing numbers and closed panel checked');
+
 console.log('Viewer counters: receive, busy, invalid, decode error, coalescing, hidden and stale epoch checked');
 
 // Exercise the deployed body-demand mapper, not a second track mixer.
