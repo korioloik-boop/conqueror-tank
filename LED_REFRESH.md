@@ -39,6 +39,20 @@ transfer is plausible even when neither servo target changes.
   scheduling change from #34. Intentional LED color/brightness changes still
   transfer data and can still mask interrupts for a short time.
 
+## Transfers stay between servo pulses
+
+A changed colour still masks interrupts for about 30 us. In a simulated
+60-second idle run of the deduplicated firmware, 3 of 6,000 servo pulses were
+18-41 us too long, each overlapping an LED transfer. That is roughly 2-4
+degrees of commanded angle. An LED change now waits for the gap after both
+servo pulses, normally under 5 ms. Skipped requests are not queued: the main
+loop requests the current colour again on its next pass. A colour that is
+replaced within that wait is not sent.
+
+`tests/simavr_led.c` checks that no LED transfer overlaps a servo pulse. This
+is simulator evidence; the owner's idle twitch (#40) is not yet confirmed fixed.
+The stepped commanded motion in #45 is a separate effect.
+
 ## Verification
 
 Pinned Arduino CLI 1.2.2, AVR core 1.8.6, FastLED 3.6.0, Servo 1.2.2;

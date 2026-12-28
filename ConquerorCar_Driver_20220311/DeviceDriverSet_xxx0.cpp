@@ -25,8 +25,12 @@ delay_xxx(uint16_t _ms)
 /*RBG LED*/
 void DeviceDriverSet_RBGLED::DeviceDriverSet_RBGLED_Render(CRGB colour)
 {
-  // Only the actual display path transmits WS2812 bits. FastLED may mask
-  // interrupts during transmission, so idle duplicate frames are unnecessary.
+  // FastLED masks interrupts while it transmits, which would delay a servo
+  // edge and lengthen that pulse. Every caller requests its colour again on
+  // the next loop, so a change simply waits for the gap between pulses.
+  if (!DeviceDriverSet_Servo::DeviceDriverSet_Servo_betweenPulses()) return;
+  // Only the actual display path transmits WS2812 bits; idle duplicate frames
+  // are unnecessary.
   if (!lastRefresh.changed(colour.r, colour.g, colour.b, FastLED.getBrightness()))
     return;
   leds[0] = colour;
@@ -328,6 +332,19 @@ void DeviceDriverSet_Servo::DeviceDriverSet_Servo_manual(int8_t pan, int8_t tilt
 void DeviceDriverSet_Servo::DeviceDriverSet_Servo_stopDirectional()
 {
   camera_mount.stopDirectional();
+}
+
+bool DeviceDriverSet_Servo::DeviceDriverSet_Servo_betweenPulses()
+{
+  // Servo runs Timer1 at 2 ticks/us, sends both pulses back to back from the
+  // start of each refresh period, then waits for the next period. Leave 500 us
+  // so that an LED transfer started now ends before the next pulse.
+  constexpr uint16_t LastStart = 2 * (REFRESH_INTERVAL - 500UL);
+  bool gap;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    gap = !(PORTB & (_BV(PB2) | _BV(PB3))) && TCNT1 < LastStart; // D10, D11
+  }
+  return gap;
 }
 
 void DeviceDriverSet_Servo::DeviceDriverSet_Servo_Update()
