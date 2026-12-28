@@ -18,6 +18,7 @@
 #define WDT_TIMEOUT_MS 15000
 #define NET_STALL_MS   20000
 // An HTTP server that did not start is retried at this interval. If this many
-// retries fail, the board restarts once.
+// retries fail, the board restarts once, after this long without an operator.
 #define SERVER_RETRY_MS 5000
 #define SERVER_RETRIES_BEFORE_RESTART 6
+#define SERVER_RESTART_IDLE_MS 30000

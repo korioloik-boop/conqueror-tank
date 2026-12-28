@@ -584,7 +584,23 @@ static void server_restart_once() {
     CHECK(server(WS_PORT).uris["/ws"].handler(&message) == ESP_OK);
     CHECK(ESP.restarts == 0);
   }
+  // A dropped link leaves time to reconnect; the countdown then starts again.
   control_close();
+  for (int i = 0; i < 5; ++i) retry_interval();
+  CHECK(ESP.restarts == 0);
+  CHECK(control_open(A));
+  servers_watchdog();
+  control_close();
+  for (int i = 0; i < 5; ++i) retry_interval();
+  CHECK(ESP.restarts == 0);
+  // The stock app is an operator as well.
+  const uint32_t app = operator_legacy_claim();
+  CHECK(app);
+  for (int i = 0; i < 8; ++i) retry_interval();
+  CHECK(ESP.restarts == 0);
+  operator_legacy_release(app);
+  for (int i = 0; i < 5; ++i) retry_interval();
+  CHECK(ESP.restarts == 0);
   retry_interval();
   CHECK(ESP.restarts == 1 && Serial.last == "server_start");
   // The next boot sees the retained marker: it keeps trying without a reboot loop.
