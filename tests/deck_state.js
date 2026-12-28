@@ -12,7 +12,7 @@ function element(id){
     style:{},dataset:{},value:'90',textContent:'',className:'',attrs:{},
     setAttribute(k,v){this.attrs[k]=String(v);},removeAttribute(k){delete this.attrs[k];},
     classList:{toggle(){},remove(){},contains(){return false;},add(){}},
-    addEventListener(name,fn){this[name]=fn;},setPointerCapture(){},blur(){},appendChild(){},
+    addEventListener(name,fn){this[name]=fn;},setPointerCapture(){},blur(){this.blurs=(this.blurs||0)+1;},appendChild(){},
   });
   return elements.get(id);
 }
@@ -198,6 +198,19 @@ expectNoSend(()=>key("w","KeyW",false,true)); // held before shortcut cannot res
 key("Control","ControlLeft",true);
 expectNoSend(()=>key("d","KeyD",false,true));
 key("w","KeyW",true);key("d","KeyD",true);
+// Shortcuts, edited fields and the gyro option are not a STOP for an explicitly
+// selected robot mode. Space is. The option also gives keyboard focus back.
+run('modeClick(1)');assert.equal(last().N,101);
+for(const [name,code,flag] of [["Control","ControlLeft","ctrlKey"],["Alt","AltLeft","altKey"],["Meta","MetaLeft","metaKey"]]){
+  expectNoSend(()=>{key(name,code,false,false,{[flag]:true});key(name,code,true);});
+}
+const field={tagName:"INPUT"};
+expectNoSend(()=>{document.activeElement=field;events.get("focusin")({target:field});document.activeElement=null;});
+const blurs=element("gyroAssist").blurs||0;
+expectNoSend(()=>element("gyroAssist").onchange());
+assert.equal(element("gyroAssist").blurs,blurs+1);
+assert(run('pilotIntent&&automaticPilot'));
+key(" ","Space");assert.equal(last().N,100);assert(!run('pilotIntent'));
 // Entering an editable element cancels existing motion/turn and pending keys.
 key("w","KeyW");key("a","KeyA");
 const input={tagName:"INPUT"};

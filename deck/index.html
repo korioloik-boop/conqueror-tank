@@ -912,13 +912,17 @@ function keyboardDemand(sample,level,pwm=capPWM()){
 const editable=el=>!!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)||el.isContentEditable);
 const keyboardShortcut=e=>e.ctrlKey||e.metaKey||e.altKey||e.isComposing||
   ["Control","Meta","Alt","AltGraph"].includes(e.key);
+// A shortcut or an edited field only lets go of held keys. It is not a STOP:
+// an explicitly selected robot mode and mouse capture stay as they were.
 function cancelKeyboardInput(){
-  const {driveKeys,lookKeys}=inputSources.keyboard;
-  if(profile==="keyboard" && (pilotIntent||driveKeys.size||lookKeys.size||locked()))halt();
+  if(profile!=="keyboard")return;
+  clearKeyboardDrive();inputSources.keyboard.lookKeys.clear();
+  if(pilotIntent&&!automaticPilot)releaseDrive();
 }
 function updateKeyboardMotion(now=performance.now()){
   if(profile!=="keyboard")return;
-  if(!canPilot()||editable(document.activeElement)){cancelKeyboardInput();return;}
+  if(!canPilot()){halt();return;}
+  if(editable(document.activeElement)){cancelKeyboardInput();return;}
   if(!selectedCap){clearKeyboardDrive();releaseDrive();return;}
   const sample=readKeyboardSnapshot(),state=inputSources.keyboard.turn;
   if(state.sign&&!state.settled&&now-state.lastUpdate>=KEYBOARD_TURN_STALE_MS){
@@ -942,7 +946,8 @@ function updateKeyboardMotion(now=performance.now()){
 function keyboardTurnTick(){
   const keyboard=inputSources.keyboard,state=keyboard.turn;
   if(profile!=="keyboard"||!keyboard.driveKeys.size)return;
-  if(!canPilot()||editable(document.activeElement)){cancelKeyboardInput();return;}
+  if(!canPilot()){halt();return;}
+  if(editable(document.activeElement)){cancelKeyboardInput();return;}
   const now=performance.now();
   if(!state.sign||state.settled)return;
   const age=now-state.lastUpdate;
@@ -1044,7 +1049,10 @@ const gyroAssistToggle=$("gyroAssist");
 gyroAssistToggle.checked=false;
 gyroAssistToggle.onchange=()=>{
   // The option cannot change an active command under the operator's feet.
-  halt();gyroAssistEnabled=gyroAssistToggle.checked===true;
+  // It does not apply to an explicitly selected robot mode, so leave that be.
+  if(!automaticPilot)halt();
+  gyroAssistEnabled=gyroAssistToggle.checked===true;
+  gyroAssistToggle.blur(); // a focused checkbox would keep swallowing WASD
 };
 let activeDirection=9,lastGpDriveAt=-Infinity,gpCommand=0,selectedCap=50,lastWheelAt=-Infinity;
 function capPWM(){return Math.round(selectedCap*255/100);}
