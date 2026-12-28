@@ -41,15 +41,16 @@ class Reader:
         return next(self.chunks, b"")
 
 
-def part(frame=FRAME):
-    return b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(frame) + frame
+def part(frame=FRAME, seq=None):
+    number = b"" if seq is None else b"X-Frame-Sequence: %d\r\n" % seq
+    return b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n%s\r\n" % (len(frame), number) + frame
 
 
 class ParserTests(unittest.IsolatedAsyncioTestCase):
     async def test_split_frames(self):
-        blob = part() * 2
+        blob = part() + part(seq=4294967295)
         f = [x async for x in p._iter_mjpeg(Reader([blob[:23], blob[23:97], blob[97:]]))]
-        self.assertEqual(f, [FRAME, FRAME])
+        self.assertEqual(f, [(FRAME, None), (FRAME, 4294967295)])
     async def test_corrupt_and_oversize(self):
         for blob in (b"x" * (p.MAX_HEADER+1), b"Content-Length: 99999999\r\n\r\n", part(b"nope")):
             with self.assertRaises(ValueError):
@@ -78,7 +79,7 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.stats={"streams":0,"websockets":0}
-        self.commands=[];self.runs=[]
+        self.commands=[];self.runs=[];self.sent=0
         self.device=p.Operator()
         async def camera_stream(req):
             lease=self.device.start_stream(req.query.get("sid"))
@@ -87,7 +88,8 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await r.prepare(req)
                 while self.device.owns(lease):
-                    await r.write(part())
+                    self.sent+=1
+                    await r.write(part(seq=self.sent))
                     await asyncio.sleep(.03)
             except (ConnectionError,asyncio.CancelledError):
                 pass
@@ -142,7 +144,7 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         owner=await self.peer(self.A,deck=True)
         video=await self.request("stream",self.A,deck=True)
         self.assertEqual(video.status,200)
-        self.assertIn(FRAME,await asyncio.wait_for(video.content.readexactly(len(part())),3))
+        self.assertIn(FRAME,await asyncio.wait_for(video.content.readexactly(len(part(seq=1))),3))
         async with await self.request("video-diag",self.A,deck=True) as diag:
             self.assertEqual(diag.status,200)
             self.assertEqual((await diag.json())["captured"],4)
@@ -166,6 +168,21 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(.15)
         self.assertEqual(self.commands,before,"new operator must not replay old commands")
         await second.close()
+
+    async def test_frame_sequence_survives_proxy_and_front_door(self):
+        ws=await self.peer(self.A,deck=True)
+        self.sent=100
+        async with self.client.get(f"http://127.0.0.1:{self.dp}/stream",params={"sid":self.A,"k":"test"}) as r:
+            frames=p._iter_mjpeg(r.content)
+            async with asyncio.timeout(3):
+                got=[await anext(frames) for _ in range(3)]
+        self.assertEqual([frame for frame,_ in got],[FRAME]*3)
+        numbers=[seq for _,seq in got]
+        # The latest-frame buffer may skip numbers, never repeat or reorder them.
+        self.assertGreater(numbers[0],100)
+        self.assertEqual(numbers,sorted(set(numbers)))
+        self.assertLessEqual(numbers[-1],self.sent)
+        await ws.close()
 
     async def test_direct_owner_blocks_proxy_until_release(self):
         direct=await self.peer(self.A,direct=True)
