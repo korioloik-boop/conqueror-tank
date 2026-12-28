@@ -80,7 +80,7 @@ body[data-profile=gamepad] #gamepadControls {display:block;} #gamepadControls {d
 #gpdbg {display:none;position:fixed;bottom:6px;left:6px;z-index:10;max-width:92vw;font-size:10px;background:#071219eF;border:1px solid var(--line);padding:5px 8px;white-space:pre-wrap;pointer-events:none;}
 label {display:block;font-size:12px;margin:8px 0;}
 input[type=range] {width:100%;accent-color:var(--accent);}
-.sw,.bright,.modes,.gprow {display:flex;gap:6px;flex-wrap:wrap;}
+.sw,.bright,.modes {display:flex;gap:6px;flex-wrap:wrap;}
 .sw button {min-height:26px;flex:1;}
 .modes button {font-size:11px;flex:1;}
 .modes .on {color:var(--go);}
@@ -188,7 +188,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
       <button data-d="5" aria-label="Forward left"></button><button data-d="1" aria-label="Forward"></button><button data-d="7" aria-label="Forward right"></button>
       <button data-d="3" aria-label="Left"></button><button data-d="9" aria-label="Stop"></button><button data-d="4" aria-label="Right"></button>
       <button data-d="6" aria-label="Reverse left"></button><button data-d="2" aria-label="Reverse"></button><button data-d="8" aria-label="Reverse right"></button></div></section>
-    <section id="gamepadControls"><h2>DualShock drive scheme</h2><div class="gprow"><select aria-label="Gamepad drive scheme" id="gpmode"><option value="simplified">Arcade</option><option value="manual">Independent tracks</option></select><button id="gptoggle">ARCADE</button></div><p id="gphint"></p></section>
+    <section id="gamepadControls"><h2>DualShock Arcade drive</h2><p>Left stick: forward/reverse + turn. Right stick: camera direction.</p></section>
     <section id="touchCamera"><h2>Camera target</h2><label>Pan <input type="range" id="pan" min="0" max="180" value="90"></label>
       <label>Tilt <input type="range" id="tilt" min="70" max="150" value="90"></label>
       <p>Requested angle, not measured position.</p></section>
@@ -196,7 +196,7 @@ input[type=range] {width:100%;accent-color:var(--accent);}
       <div class="sw"><button title="Red" style="background:#e05545" data-rgb="224,85,69"></button><button title="Green" style="background:#4fc37b" data-rgb="79,195,123"></button><button title="Blue" style="background:#4aa3c7" data-rgb="74,163,199"></button><button title="Yellow" style="background:#e0b23c" data-rgb="224,178,60"></button><button title="Off" style="background:#222" data-rgb="0,0,0"></button></div>
       <div class="bright"><button id="brup">LED +</button><button id="brdn">LED −</button></div><a id="shotslink" href="#" target="_blank" rel="noopener">Open shots ↗</a></section>
     <section><h2>Manual heading assist</h2><label><input id="gyroAssist" type="checkbox"> Use gyro for straight forward/reverse</label>
-      <p>Optional request only; never used in independent tracks or turns. Actual heading and speed are not measured by this UI.</p></section>
+      <p>Optional request only; never used for deliberate turns. Actual heading and speed are not measured by this UI.</p></section>
     <section><h2>Existing robot modes</h2><div class="modes"><button data-m="0">Standby</button><button data-m="1">Line</button><button data-m="2">Obstacle</button><button data-m="3">Follow</button></div></section>
   </div>
 </details>
@@ -534,7 +534,7 @@ function dispatchStatus(data) {
   if(typeof data!=="string"||!data.startsWith('{"dispatch":'))return false;
   let m;try{m=JSON.parse(data);}catch(_){return false;}
   const n=Number(m.N),id=Number(m.ticket)>>>0;
-  const motion=[1,2,3,4,100,101,102,110,120,121].includes(n)||n===0&&pilotIntent;
+  const motion=[1,2,3,4,100,101,102,110,120,121,122].includes(n)||n===0&&pilotIntent;
   const camera=n===5||n===106;
   const latest=motion?driveTicket:cameraTicket;
   const current=!id||!latest||((id-latest)>>>0)<0x80000000;
@@ -591,7 +591,7 @@ function resetIntent() {
   pilotIntent = false;automaticPilot=false;
   padNeedsNeutral = true;
   inputSources.keyboard.driveKeys.clear(); clearCameraInput(); releaseMouse();
-  GP.dir = 9; tankState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
+  motionState = null; activeDirection=9; lastGpDriveAt=-Infinity; gpCommand=0; renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
 }
@@ -601,21 +601,24 @@ function halt(explicit=false) {
 }
 function releaseDrive() {
   if (pilotIntent) sendStop();
-  pilotIntent=false;automaticPilot=false; tankState=null; activeDirection=9;gpCommand=0;renderSpeed();
+  pilotIntent=false;automaticPilot=false; motionState=null; activeDirection=9;gpCommand=0;renderSpeed();
   document.querySelectorAll("#pad button").forEach(b=>b.classList.remove("active"));
   clearModes();
 }
-// Replicate the stock eight-way rocker geometry with N120's explicit PWM
-// targets. A is the right track, B the left. The UNO owns the motor ramp.
-function directionTracks(d,pwm) {
-  pwm=Math.max(0,Math.min(255,Math.round(pwm)));
-  const half=Math.floor(pwm/2);
-  return ({1:[pwm,1,pwm,1],2:[pwm,2,pwm,2],3:[pwm,1,pwm,2],4:[pwm,2,pwm,1],
-           5:[pwm,1,half,1],6:[pwm,2,half,2],7:[half,1,pwm,1],8:[half,2,pwm,2]})[d]||[0,0,0,0];
+// Discrete keyboard/touch directions retain the stock straight/pivot and
+// approximately 2:1 arc geometry. Encode body direction and cap, never
+// per-track PWM; the UNO owns the only track mixer.
+function directionDemand(d,pwm) {
+  const diagonal=1/Math.sqrt(10);
+  const axes=({1:[1,0],2:[-1,0],3:[0,-1],4:[0,1],
+               5:[3*diagonal,-diagonal],6:[-3*diagonal,diagonal],
+               7:[3*diagonal,diagonal],8:[-3*diagonal,-diagonal]})[d]||[0,0];
+  const strength=Math.max(0,Math.min(255,Math.round(pwm)))/255;
+  return axes.map(v=>quantizeDemand(v*strength));
 }
-function drive(d,pwm=capPWM(),analog=false) {
+function drive(d,pwm=capPWM()) {
   if(d===9 || !pwm){releaseDrive();return;}
-  const ok=tankDrive(...directionTracks(d,pwm),analog,gyroAssistEnabled && (d===1 || d===2));
+  const ok=sendMotion(...directionDemand(d,pwm),false,gyroAssistEnabled && (d===1 || d===2));
   if(ok)activeDirection=d;
   document.querySelectorAll("#pad button").forEach(b=>b.classList.toggle("active",ok && Number(b.dataset.d)===d));
 }
@@ -703,7 +706,7 @@ function setServo(axis,val) {
 }
 function centerCamera() {
   if(!canPilot()) return;
-  releaseDrive(); inputSources.keyboard.driveKeys.clear(); GP.dir=9; clearCameraInput();
+  releaseDrive(); inputSources.keyboard.driveKeys.clear(); clearCameraInput();
   // No old stick/keyboard/mouse intent may overwrite Center on the next tick.
   padNeedsNeutral=true;
   if(send({H:"t",N:5,D1:3,D2:90})){panVal=tiltVal=90;panKnown=tiltKnown=true;drawTarget();}
@@ -810,7 +813,7 @@ function selectProfile(next, initial=false) {
   document.querySelectorAll("button[data-profile]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.profile===profile)));
   $("extras").open=profile!=="keyboard";
   metricText("controlsHint",profile==="keyboard"?"WASD · move | +/− · cap | Mouse / arrows / wheel (capture only) | Space · stop | Esc · release":
-    profile==="gamepad"?"Choose drive scheme · Triangle / Circle / Options STOP · Cross snapshot · Square center":"Hold direction to move · release to stop · sliders for camera");
+    profile==="gamepad"?"Arcade · Triangle / Circle / Options STOP · Cross snapshot · Square center":"Hold direction to move · release to stop · sliders for camera");
   renderMouse();
 }
 for(const b of document.querySelectorAll("button[data-profile]")) b.onclick=()=>selectProfile(b.dataset.profile);
@@ -961,17 +964,16 @@ if (shotsLink) { shotsLink.href = snapsUrl; if (!proxyMode) shotsLink.hidden = t
 // ---- Standard Gamepad API (DualShock 4 on supported browsers) ----
 // Four axes and standard buttons only; nonstandard layouts remain inspectable
 // in ?gpdebug=1 but never issue commands without a verified mapping.
-const GP={idx:null,id:null,dir:9,prev:[]};
+const GP={idx:null,id:null,prev:[]};
 const GP_DZ=0.35;
 const gpLamp=$("padlamp"),gpDbg=$("gpdbg");
 const debugPad=q.get("gpdebug")!==null;
 if(debugPad)gpDbg.style.display="block";
-// Keep the stored "simplified" value so existing profile preferences survive.
-let gpMode="simplified";
-try {if(localStorage.getItem("gpmode")==="manual")gpMode="manual";} catch(_){}
-const gpSel=$("gpmode"),gpToggle=$("gptoggle"),gpHint=$("gphint");
-const GP_TRK_MAX = 255;  // PWM command, not a measured wheel speed
-let tankState = null;                        // last N120 (both-track) bucket sent
+// The experimental manual-intent UI has one DS4 drive scheme. Remove
+// obsolete saved independent-track values instead of restoring them.
+try {localStorage.removeItem("gpmode");} catch(_){}
+const DEMAND_SCALE=1000;
+let motionState = null; // last normalized body-demand bucket sent
 let gyroAssistEnabled = false;              // opt-in per page, never a saved/latched robot mode
 const gyroAssistToggle=$("gyroAssist");
 gyroAssistToggle.checked=false;
@@ -1005,55 +1007,46 @@ document.addEventListener("wheel",e=>{
   lastWheelAt=t;changeCap(e.deltaY<0?1:-1);
 },{passive:false});
 
-// Map a stick Y (up = negative) to a track's [speed, dir]: deadzone -> stop,
-// then scale continuously from zero; actual minimum sustainable PWM is not calibrated.
-function stickToTrack(y) {
-  if (!Number.isFinite(y) || Math.abs(y) <= GP_DZ) return [0, 0];
-  const dir = y < 0 ? 1 : 2;
-  const t = (Math.min(1, Math.abs(y)) - GP_DZ) / (1 - GP_DZ);
-  const speed = Math.round(t * GP_TRK_MAX);
-  return [speed, speed ? dir : 0];
+// Signed dimensionless demand, in permille. Round symmetrically and
+// preserve the radial magnitude as the operator's requested PWM cap.
+function quantizeDemand(value) {
+  if(!Number.isFinite(value))return 0;
+  return Math.sign(value)*Math.round(Math.min(1,Math.abs(value))*DEMAND_SCALE) || 0;
 }
-
-// Drive both tracks in ONE atomic N120 command (custom firmware): the UNO sets
-// both motors in a single call, so per-track control never fights the shared
-// TB6612 standby pin. D1/D2 = motor A (RIGHT track) speed/dir, D3/D4 = motor B
-// (LEFT track); dir 1 = fwd, 2 = back, 0 = stop. Resent only when a track's
-// (dir, speed-bucket) changes, so we do not flood the UNO. The stick->track and
-// direction mapping lives here, so left/right or fwd/back can be recalibrated
-// without another reflash.
-function tankDrive(aSp,aDir,bSp,bDir,analog=false,assist=false) {
-  if(!aSp)aDir=0;if(!bSp)bDir=0;
-  // A neutral stick releases its own manual intent, not an explicit
-  // autonomous mode selected by the operator.
-  if(!aDir&&!bDir){if((pilotIntent&&!automaticPilot) || gpCommand)releaseDrive();return false;}
-  const bkt=(d,v)=>d===0?"0":d+":"+Math.max(1,Math.round(v/15));
-  assist=assist && aSp>0 && aSp===bSp && aDir===bDir && (aDir===1 || aDir===2);
-  const key=(analog?bkt(aDir,aSp)+"|"+bkt(bDir,bSp):[aSp,aDir,bSp,bDir].join("|"))+(assist?"|G":"");
-  if(key===tankState && pilotIntent)return true;
+function driveDemand(move) {
+  // Retain #56's sub-PWM neutral behavior before transport quantization.
+  if(Math.round(move.strength*255)===0)return [0,0];
+  return [quantizeDemand(-move.y*move.strength),quantizeDemand(move.x*move.strength)];
+}
+// Keep the smallest floating-stick commands that round to zero PWM as STOP.
+// All three wire layers and the UNO mixer share this integer neutral rule.
+function neutralDemand(f,t) {return Math.abs(f)<=1 && Math.abs(t)<=1;}
+function demandPWM(f,t) {
+  return Math.round(Math.min(DEMAND_SCALE,Math.round(Math.hypot(f,t)))*255/DEMAND_SCALE);
+}
+function sendMotion(f,t,analog=false,assist=false) {
+  // Neutral manual input releases only a held manual target; an explicitly
+  // selected legacy mode remains under its existing pilot lease.
+  if(neutralDemand(f,t)){if((pilotIntent&&!automaticPilot) || gpCommand)releaseDrive();return false;}
+  // Coarse body-demand buckets now replace per-track PWM buckets. Roughly
+  // 30 permille keeps differential changes near the old 15-PWM granularity;
+  // zero/sign/assist transitions remain distinct, with the same 150 ms rate.
+  const bkt=v=>v===0?"0":Math.sign(v)+":"+Math.max(1,Math.round(Math.abs(v)/30));
+  assist=assist && f!==0 && t===0;
+  const key=(analog?bkt(f)+"|"+bkt(t):[f,t].join("|"))+(assist?"|G":"");
+  if(key===motionState && pilotIntent)return true;
   const now=performance.now();
-  // Bound rapid analog updates; releasing either profile to neutral bypasses
-  // this throttle and stops immediately. The lease timer is independent.
   if(analog && now-lastGpDriveAt<150)return false;
-  const command={H:"t",N:120,D1:aSp,D2:aDir,D3:bSp,D4:bDir};
+  const command={H:"t",N:122,D1:f,D2:t};
   if(assist)command.G=1;
   if(beginPilot(command)){
-    tankState=key;
-    if(analog){lastGpDriveAt=now;gpCommand=Math.max(aSp,bSp);renderSpeed();}
+    motionState=key;
+    if(analog){lastGpDriveAt=now;gpCommand=demandPWM(f,t);renderSpeed();}
     return true;
   }
   return false;
 }
 
-// Independent tracks use both vertical axes; camera moves to D-pad/shoulders.
-function setGpMode(m) {
-  halt();gpMode=m==="manual"?"manual":"simplified";
-  try{localStorage.setItem("gpmode",gpMode);}catch(_){}
-  gpSel.value=gpMode;gpToggle.textContent=gpMode==="manual"?"TRACKS":"ARCADE";
-  gpHint.textContent=gpMode==="manual"?"L/R sticks = tracks · D-pad + shoulders = camera":"L-stick = forward/reverse + turn · R-stick = camera";
-}
-gpSel.onchange=()=>setGpMode(gpSel.value);
-gpToggle.onclick=()=>setGpMode(gpMode==="manual"?"simplified":"manual");
 // One circular dead-zone policy for the two paired axes of a stick. Keep
 // normalized direction separate from strength: drive scales its PWM, but
 // look quantizes direction only and uses the existing fixed per-axis rate.
@@ -1061,21 +1054,6 @@ function radialStick(x,y) {
   const u=unitInput(x,y);
   if(u.length<=GP_DZ)return {x:0,y:0,strength:0};
   return {x:u.x,y:u.y,strength:(Math.min(1,u.length)-GP_DZ)/(1-GP_DZ)};
-}
-// WPILib-inspired Arcade mixer for a radially normalized stick. Positive Y
-// on a browser pad means reverse; positive X requests a right turn (A is
-// the right track). Scale the pair together, preserving the ratio and the
-// existing radial strength as the maximum absolute PWM. Do not square the
-// inputs or add another slew limiter: the UNO already owns the motor ramp.
-function arcadeTracks(move) {
-  const forward=-move.y, turn=move.x;
-  const sum=Math.abs(forward)+Math.abs(turn);
-  const scale=sum ? GP_TRK_MAX*move.strength/sum : 0;
-  const target=value=>{
-    const pwm=Math.round(Math.abs(value)*scale);
-    return [pwm,pwm ? (value>0 ? 1 : 2) : 0];
-  };
-  return [...target(forward-turn),...target(forward+turn)];
 }
 const lookOctants={1:[0,-1],7:[1,-1],4:[1,0],8:[1,1],2:[0,1],6:[-1,1],3:[-1,0],5:[-1,-1],9:[0,0]};
 function stickLook(x,y){
@@ -1110,7 +1088,7 @@ function gpPoll() {
   try{pads=Array.from(navigator.getGamepads?.()||[]).filter(Boolean);}catch(_){}
   if(debugPad){
     const sample=pads.find(g=>g.index===GP.idx)||pads[0];
-    gpDbg.textContent=sample?sample.id+" · "+sample.mapping+"\naxes "+Array.from(sample.axes,(a,i)=>i+":"+a.toFixed(2)).join(" ")+"\nbuttons "+Array.from(sample.buttons,(b,i)=>b.pressed?i:"").filter(x=>x!=="").join(",")+"\n"+profile+" / "+gpMode:"No controller visible to browser";
+    gpDbg.textContent=sample?sample.id+" · "+sample.mapping+"\naxes "+Array.from(sample.axes,(a,i)=>i+":"+a.toFixed(2)).join(" ")+"\nbuttons "+Array.from(sample.buttons,(b,i)=>b.pressed?i:"").filter(x=>x!=="").join(",")+"\n"+profile+" / Arcade":"No controller visible to browser";
   }
   const samples=pads.map(readPadSnapshot).filter(Boolean);
   let gp=samples.find(g=>g.index===GP.idx&&g.id===GP.id);
@@ -1144,27 +1122,15 @@ function gpPoll() {
   if(stop){halt(true);requestAnimationFrame(gpPoll);return;}
   if(center){centerCamera();requestAnimationFrame(gpPoll);return;}
   if(shot)snap();
-  let look;
-  if(gpMode==="manual"){
-    // Independent tracks are independent one-dimensional controls, not a
-    // two-dimensional stick. Keep full PWM possible on both at once.
-    const [bSp,bDir]=stickToTrack(gp.axes[1]);
-    const [aSp,aDir]=stickToTrack(gp.axes[3]);
-    tankDrive(aSp,aDir,bSp,bDir,true);
-    look={pan:Number(pressed(gp,14)||pressed(gp,4))-Number(pressed(gp,15)||pressed(gp,5)),
-      tilt:Number(pressed(gp,13)||pressed(gp,6))-Number(pressed(gp,12)||pressed(gp,7))};
-  } else {
-    const move=radialStick(gp.axes[0],gp.axes[1]);
-    // Heading assist is an explicit straight intent, not equality caused
-    // by rounding the two PWM values during a tiny deliberate turn.
-    const assist=gyroAssistEnabled && move.x===0 && move.strength>0;
-    tankDrive(...arcadeTracks(move),true,assist);
-    look=stickLook(gp.axes[2],gp.axes[3]);
-  }
+  const move=radialStick(gp.axes[0],gp.axes[1]);
+  // Explicit steering disqualifies gyro assistance before quantization;
+  // even a turn too small to change integer demand cannot opt into G.
+  const assist=gyroAssistEnabled && move.x===0 && move.strength>0;
+  sendMotion(...driveDemand(move),true,assist);
+  const look=stickLook(gp.axes[2],gp.axes[3]);
   Object.assign(inputSources.gamepad,look,{sampledAt:performance.now()});
   requestAnimationFrame(gpPoll);
 }
-setGpMode(gpMode);
 selectProfile(typeof matchMedia==="function"&&matchMedia("(pointer:coarse)").matches?"touch":"keyboard",true);
 drawTarget();
 if(q.get("diag")==="1")setDiagnostics(true);

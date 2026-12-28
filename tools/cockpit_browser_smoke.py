@@ -133,7 +133,7 @@ async def main():
           await click("#centerbtn");await asyncio.sleep(.2)
           assert any(c.get("N")==5 and c.get("D1")==3 for c in commands[start:])
           await key("w","KeyW",87);await asyncio.sleep(.15)
-          assert any(c.get("N")==120 and c.get("D1")==128 for c in commands)
+          assert any(c.get("N")==122 and c.get("D1")==502 for c in commands)
           await key("w","KeyW",87,True);await asyncio.sleep(.15)
           assert any(c.get("N")==100 for c in commands)
           await screenshot("cockpit-desktop-mock.png")
@@ -161,21 +161,20 @@ async def main():
           await until("!document.fullscreenElement")
           await click('button[data-profile="gamepad"]')
           await ev("window.__pad={index:0,id:'Synthetic DS4',connected:true,mapping:'standard',axes:[0,-1,0,0],buttons:Array.from({length:17},()=>({pressed:false}))};__pads=[__pad]")
-          before=len([c for c in commands if c["N"]==120]);await asyncio.sleep(.4)
-          assert len([c for c in commands if c["N"]==120])==before
+          before=len([c for c in commands if c["N"]==122]);await asyncio.sleep(.4)
+          assert len([c for c in commands if c["N"]==122])==before
           await ev("__pad.axes=[0,0,0,0]");await asyncio.sleep(.25)
           start=len(commands)
           await ev("__pad.axes=[0,-.675,0,0]");await asyncio.sleep(.3)
-          assert any(c.get("N")==120 and c.get("D1")==128 for c in commands[start:])
+          assert any(c.get("N")==122 and c.get("D1")==500 for c in commands[start:])
           assert await ev("speedGauge.getAttribute('aria-valuenow')")=="50"
-          # A small left-stick turn, previously still in the straight sector,
-          # must now alter the paired target. The right stick still requests
-          # camera motion independently through the same actual WS bridge.
+          # A small left-stick turn transmits a signed body turn demand.
+          # The right stick still requests camera motion independently.
           start=len(commands)
           await ev("__pad.axes=[.08,-.675,.8,0]");await asyncio.sleep(.45)
-          turn=[c for c in commands[start:] if c.get("N")==120]
-          assert turn and turn[-1]["D1"]<128 and turn[-1]["D3"]>=128
-          assert turn[-1]["D2"]==turn[-1]["D4"]==1
+          turn=[c for c in commands[start:] if c.get("N")==122]
+          assert turn and turn[-1]["D1"]>0 and turn[-1]["D2"]>0
+          assert "D3" not in turn[-1] and "D4" not in turn[-1]
           assert any(c.get("N")==5 and c.get("D1")==1 for c in commands[start:])
           start=len(commands)
           await ev("__pad.buttons[2].pressed=true");await asyncio.sleep(.3)
@@ -187,7 +186,7 @@ async def main():
           await until("speedGauge.getAttribute('aria-valuenow')==='0'")
           await asyncio.sleep(.2)
           assert any(c.get("N")==100 for c in commands[start:])
-          assert await ev("gpMode")=="simplified"
+          assert await ev("document.getElementById('gpmode')===null")
           await ev("__pads=[]")
           await click('button[data-profile="keyboard"]')
           # Actual second page, separate random ID, through the real proxy.
@@ -217,10 +216,10 @@ async def main():
             await drained()
             await asyncio.sleep(.2)
             assert await ev2("!wsUp && !wantsSession")
-            count=len([c for c in commands if c["N"] in (102,120,121)])
+            count=len([c for c in commands if c["N"] in (102,120,121,122)])
             await ev2("document.getElementById('sessionBtn').click()")
             await until2("wsUp&&videoFresh")
-            assert len([c for c in commands if c["N"] in (102,120,121)])==count
+            assert len([c for c in commands if c["N"] in (102,120,121,122)])==count
             await ev2("disconnectSession()")
             await drained()
           await call("Target.closeTarget",{"targetId":target["targetId"]})

@@ -1,7 +1,7 @@
 # ESP32 UART command dispatcher
 
 The UART still uses the existing JSON frame format, existing supported
-command IDs and 9600 baud, 8N1. That is at most 960 bytes/s of wire
+command IDs plus [N122 body demand](manual-motion-intent.md) and 9600 baud, 8N1. That is at most 960 bytes/s of wire
 payload, before device scheduling. A 49-byte both-track command takes
 roughly 51 ms on the wire, and two 31-byte camera requests at 10 Hz would
 consume 620 bytes/s alone. Motion, camera, light and read-only polling
@@ -18,7 +18,7 @@ a notice for an old connection cannot be relabelled for its replacement.
 
 - The ordinary queue contains at most eight frames of up to 95 bytes.
   There is one separate replaceable keepalive and one separate STOP slot.
-  STOP, neutral N102/N120, and explicit N110 clear/programming cannot be
+  STOP, neutral N102/N120/N122, and explicit N110 clear/programming cannot be
   refused because the ordinary queue is full. Existing N100/neutral
   normalization is preserved; N110 retains its original frame and reply.
 - A STOP is a barrier: cancel all earlier ordinary requests and pending
@@ -27,8 +27,9 @@ a notice for an old connection cannot be relabelled for its replacement.
   internal STOP is never aged out. Repeated pending STOP requests replace
   the prior one and the counters account for that. This does not recall
   bytes already on the UART or prove that the UNO executed the STOP.
-- N120/N102 absolute both-track targets replace older pending absolute
+- N120/N102/N122 absolute manual targets replace older pending absolute
   drive targets unless separated by a legacy discrete motion command.
+  N122 stores its signed body demand unmodified; only the UNO mixes it.
   N5 absolute camera targets replace earlier compatible targets, including
   both-axis targets; relative N106 steps and a both-axis request before
   a single-axis request are ordering barriers. Discrete legacy commands

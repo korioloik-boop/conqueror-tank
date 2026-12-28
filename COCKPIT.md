@@ -31,17 +31,18 @@ existing independent firmware and proxy pilot leases are unchanged.
 | Profile | Movement | Camera |
 | --- | --- | --- |
 | Keyboard | WASD, combinations for diagonals. +/− adjusts the selected PWM cap by 10% (initially 50%; zero stops). | Click Fullscreen, then deliberately click video to lock the mouse. Move mouse or arrows to choose direction. Wheel changes only the drive cap while locked; normal page scroll works outside capture. Escape releases and stops. |
-| DualShock 4, Arcade (default) | Standard left stick: Y sets forward/reverse, X sets turn. Both tracks vary continuously with the input outside the dead zone. | Standard right stick chooses direction, not camera speed. |
-| DualShock 4, independent tracks | L/R vertical sticks drive their respective tracks with proportional PWM. | D-pad or shoulders for direction. |
+| DualShock 4, Arcade | Standard left stick: Y sets forward/reverse, X sets turn. Both tracks vary continuously with the input outside the dead zone. | Standard right stick chooses direction, not camera speed. |
 | Touch | Hold an arrow in Controls & settings; release or cancel to stop. +/− controls cap. | Absolute target sliders. |
 
-In gamepad mode the bar beside the chassis shows the commanded stick PWM (max
-of both tracks), returning to empty on neutral. For keyboard/touch it shows the
-selected maximum PWM, not a speed/RPM measurement. Both manual movement profiles
-use the existing atomic N120 paired motor target and the UNO's ramp; no new
-motor law or physical speed calibration is added. Analog drive updates and
+In gamepad mode the bar beside the chassis shows the commanded maximum radial
+PWM, returning to empty on neutral. For keyboard/touch it shows the selected
+maximum PWM, not a speed/RPM measurement. All manual UI profiles send
+[N122 normalized body intent](docs/manual-motion-intent.md); the UNO owns
+the paired-track mixer and existing ramp. Analog drive updates and
 directional/slider camera commands are coalesced at roughly 150 ms to avoid
 flooding the 9600-baud UART. A neutral release and STOP bypass that throttle.
+N120 remains available as a backward-compatible low-level command; the
+independent DS4 scheme is removed from this experimental cockpit only.
 
 ### Input snapshots and normalization (#45)
 
@@ -71,52 +72,45 @@ servo and motor trajectories, with no additional software inertia.
   zone and an eight-way direction, not magnitude-scaled camera speed; a tiny
   orthogonal component does not unintentionally activate the other axis.
   Both active camera axes retain the UNO's fixed per-axis limit of 45°/s.
-- Independent-track mode deliberately retains independent **one-dimensional**
-  vertical stick mapping. Normalizing the two track sticks as one vector
-  would incorrectly reduce both at full forward input. D-pad/shoulder camera
-  directions and all established standard button mappings remain intact.
+- DS4 now has only Arcade movement and right-stick camera directions.
+  The previous independent-track preference is ignored and removed.
   Re-arming requires both stick pairs to return inside their radial dead zone
   (including combined diagonal displacement), other axes and every button
   neutral. Stale pad look snapshots are discarded at the neutral gate.
 
 All focus, profile, pointer capture, session loss and STOP handling clears
-pending input as before. No new send timer, increased UART cadence, protocol,
+pending input as before. No new send timer, increased UART cadence,
 firmware speed or mechanical calibration is introduced. Host tests exercise
 actual browser handlers, radial boundary/diagonal cases, copied pad snapshots,
-independent axes, STOP/re-arm and the existing camera waypoint sequence. Physical
+body-demand mapping, STOP/re-arm and the existing camera waypoint sequence. Physical
 controller behavior still requires the owner's ordinary stationary comparison.
 
-### Continuous Arcade drive (#55)
+### Continuous Arcade drive (#55 / #57)
 
 The previous simplified mode rounded the left stick direction to eight sectors.
 Crossing a sector boundary immediately changed an inner track from full to
-half PWM. Arcade drive takes inspiration from WPILib's
-[DifferentialDrive::ArcadeDriveIK](https://github.com/wpilibsuite/allwpilib/blob/v2026.2.1/wpilibc/src/main/native/cpp/drive/DifferentialDrive.cpp)
-but adapts normalization to our existing circular dead zone: it mixes forward
-and turn, then scales both targets together so the outer track's absolute PWM
-remains the stick's radial strength. A gentle rightward deflection while
-moving forward progressively reduces the right track without the old sector
-jump; X alone requests rotation. There is still integer PWM rounding and
-15-PWM-bucket/150 ms analog command coalescing. A perfectly diagonal input
-can request zero on one side, with the other at the original radial cap.
+half PWM. #55 implemented continuous Arcade, inspired by WPILib's
+[DifferentialDrive::ArcadeDriveIK](https://github.com/wpilibsuite/allwpilib/blob/v2026.2.1/wpilibc/src/main/native/cpp/drive/DifferentialDrive.cpp).
+#57 moves the same radially scaled mixing law into UNO. The browser sends
+dimensionless signed forward/turn demand; it no longer sends track geometry.
+A gentle rightward deflection while moving forward progressively reduces
+the right track without the old sector jump; X alone requests rotation.
+There is integer transport/PWM rounding and 150 ms analog coalescing.
 The requested values are duty cycle, not measured speed.
 
-Arcade is the new label for the existing default scheme (the stored
-`simplified` identifier remains compatible). Independent tracks, touch,
-keyboard and the right-stick camera mapping are unchanged. No extra
-smoothing, squared input, minimum duty, new UART command or UNO logic is
-added. The UNO remains responsible for its existing output ramp, and neutral
-or STOP bypasses the analog send throttle as before. If the optional
-[gyro assistance](docs/manual-heading-assist.md) is enabled, Arcade sends
-the existing G flag only for an explicitly straight forward/backward input
-(zero horizontal component after the circular dead zone). Any nonzero turn
-omits the flag on the next normally paced target, even if both PWMs round
-to the same value. The actual tracked chassis response still requires an
-owner hardware check.
+DS4's sole Arcade scheme retains the right-stick camera mapping, keyboard
+and touch retain their former directional geometry/selected caps through the
+same body-intent contract, and no new smoothing or minimum duty is added.
+Neutral or STOP bypasses the analog send throttle as before. If the optional
+[gyro assistance](docs/manual-heading-assist.md) is enabled, the browser sends
+G only for explicitly straight forward/backward input, before transport
+quantization; a deliberate turn omits it even when rounding would make
+the paired PWM equal. The actual tracked chassis response still requires
+an owner hardware check.
 
 Standard DualShock button mapping: **Square/B3 is index 2** (Center); Triangle
 (index 3) stops immediately; Circle and Options are STOP aliases; Cross takes
-a snapshot. Change drive scheme using the explicit on-screen selector.
+a snapshot.
 All button actions are edge-triggered and a held button cannot re-arm on
 reconnect. `?gpdebug=1` (append `&gpdebug=1` if needed) displays actual browser
 axes/buttons. Unmapped controllers are displayed but cannot issue commands.

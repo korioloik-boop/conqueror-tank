@@ -9,38 +9,38 @@ extends a lease, or bypasses the existing PWM ramp/STOP path.
 
 ## Why an explicit request?
 
-The browser's keyboard, touch and DS4 Arcade controls
-and the independent-track DS4 controls all send N120. Two independent
-sticks can happen to command equal nonzero PWM in the same direction.
-The UNO cannot distinguish that coincidence from an intentional straight
-command from the old message alone.
+The previous cockpit (#53/#55) sent N120 for all manual inputs. Two
+independent sticks could happen to command equal nonzero PWM in the same
+direction, so the UNO could not infer straight intent from equal tracks.
+The new [N122 manual intent](manual-motion-intent.md) carries forward
+and turn demand directly; N120 remains backward-compatible for raw clients.
 
 The optional checkbox **Use gyro for straight forward/reverse** in Controls
 & settings is off on every page load. Changing it stops the currently held
 drive; the operator makes a fresh input. If enabled, only explicitly
-straight forward/reverse input adds integer `"G":1` to N120. For Arcade
-Drive (#55), the horizontal stick component must be zero after the radial
-dead-zone mapping, before any track PWM rounding. Even a small deliberate
-turn that rounds to equal PWMs removes the flag on the next normally
-paced target. Turning, diagonal, independent-track, neutral, and legacy
-commands do not set it. It is not a
-persistent robot mode. The UI shows a request, not feedback that the
+straight forward/reverse input adds integer `"G":1` to N122. For Arcade
+Drive the horizontal stick component must be zero after the radial
+dead-zone mapping, **before transport quantization**. Even a small deliberate
+turn that rounds to zero turn demand removes the flag on the next normally
+paced target. The UNO also requires N122 turn demand to be zero. Legacy
+N120 accepts G=1 only for equal nonzero signed targets, as before. The
+experimental UI no longer exposes independent gamepad control. It is not
+a persistent robot mode. The UI shows a request, not feedback that the
 sensor is calibrated or that assistance is currently applied.
 
 Example ordinary request:
 
 ```json
-{"H":"t","N":120,"D1":100,"D2":1,"D3":100,"D4":1,"G":1}
+{"H":"t","N":122,"D1":500,"D2":0,"G":1}
 ```
 
-With the same packet but no G, behavior is identical to the existing N120,
-including independently commanded equal tracks. Anything other than an
-integer G=1 is off. Even G=1 is ignored for nonidentical signed targets,
-zero targets or deliberate pivots. A is the right track; B is the left.
-The existing ESP32 adapter forwards the optional field unchanged in the same
-bounded latest-target queue; STOP/neutral normalization does not depend on
-G. Older UNO builds ignore the additional field. The tagged acknowledgement
-is unchanged; it does not assert that the gyro is usable. Bitproto can later
+No G means ordinary unassisted manual driving; anything other than
+integer G=1 is off. For N122 even G=1 is ignored for nonzero turn or
+neutral. The ESP32 adapter forwards the optional field unchanged in the
+same bounded latest-target queue; STOP/neutral normalization does not
+depend on G. The tagged acknowledgement does not assert that the gyro is
+usable. Older N120 firmware ignores the additional N120 field; the new
+cockpit and N122 require both updated controllers. Bitproto can later
 carry the explicit intent rather than inferring it.
 
 One optional field adds 6 bytes (~6.25 ms of ordinary serialized wire time

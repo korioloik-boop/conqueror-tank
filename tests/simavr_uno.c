@@ -84,6 +84,14 @@ int main(int argc,char **argv) {
     reply_once("{gyrooff_ok}");
     send("{\"N\":100}");
     check(0,"STOP after heading-request command");
+    send("{\"H\":\"arc\",\"N\":122,\"D1\":500,\"D2\":0,\"G\":1}");
+    check(1,"ordinary manual body demand accepted");
+    reply_once("{arc_ok}");
+    send("{\"H\":\"turn\",\"N\":122,\"D1\":500,\"D2\":50}");
+    check(1,"ordinary manual turn accepted");
+    reply_once("{turn_ok}");
+    send("{\"N\":122,\"D1\":1,\"D2\":-1}");
+    check(0,"quantized neutral body demand stops directly on UNO");
     send("{\"H\":\"t\",\"N\":120,\"D1\":180,\"D2\":1,\"D3\":180,\"D4\":1}");
     check(1,"manual command");
     run_ms(850); send("{\"H\":\"t\",\"N\":121}"); run_ms(900);
