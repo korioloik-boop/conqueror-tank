@@ -6,13 +6,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// On the wire: COBS(message, CRC-16 low, CRC-16 high), 0x00.
-// COBS removes every zero byte, so 0x00 always and only ends a frame and a
-// receiver recovers at the next one after lost or damaged bytes.
+// On the wire: 0x00, COBS(message, CRC-16 low, CRC-16 high), 0x00.
+// COBS removes every zero byte, so 0x00 only ever separates frames. The one in
+// front drops noise and the rest of a damaged frame. Without it they would also
+// destroy this frame, which can be a release that is sent only once.
 namespace uart_frame {
 constexpr uint8_t MaxBody = 12;                // largest message, bytes
 constexpr uint8_t MaxCoded = MaxBody + 2 + 1;  // CRC and one COBS byte
-constexpr uint8_t MaxWire = MaxCoded + 1;      // and the 0x00 delimiter
+constexpr uint8_t MaxWire = MaxCoded + 2;      // and both 0x00 delimiters
 
 // The one text command left on this UART. It is what every firmware since the
 // stock one understands, so STOP works even between mismatched boards.
@@ -28,11 +29,12 @@ inline uint16_t crc16(const uint8_t* data, uint8_t n) { // CCITT, 0x1021
   return crc;
 }
 
-// Returns the number of wire bytes including the delimiter, 0 if too long.
+// Returns the number of wire bytes including the delimiters, 0 if too long.
 inline uint8_t encode(const uint8_t* body, uint8_t n, uint8_t (&wire)[MaxWire]) {
   if (!n || n > MaxBody) return 0;
   const uint16_t crc = crc16(body, n);
-  uint8_t mark = 0, out = 1;
+  wire[0] = 0;
+  uint8_t mark = 1, out = 2;
   for (uint8_t i = 0; i < n + 2; ++i) {
     const uint8_t c = i < n ? body[i] : i == n ? uint8_t(crc) : uint8_t(crc >> 8);
     if (c) {

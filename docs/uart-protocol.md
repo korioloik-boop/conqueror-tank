@@ -20,26 +20,26 @@ fails if they are out of date.
 
 | Bytes on the wire | JSON | Binary |
 | --- | ---: | ---: |
-| N122 drive with a one-letter tag | 34 | 9 |
-| N120 both tracks | 49 | 9 |
-| N123 camera direction | 25 | 6 |
-| N121 keepalive with tag | 17 | 5 |
-| N21 range query | 23 | 7 |
-| `{t_ok}` reply | 6 | 6 |
-| `{d_40}` range reply | 6 | 8 |
+| N122 drive with a one-letter tag | 34 | 10 |
+| N120 both tracks | 49 | 10 |
+| N123 camera direction | 25 | 7 |
+| N121 keepalive with tag | 17 | 6 |
+| N21 range query | 23 | 8 |
+| `{t_ok}` reply | 6 | 7 |
+| `{d_40}` range reply | 6 | 9 |
 | STOP | 9 | 10 |
 
 One byte takes about 1.04 ms. These are sizes, not measured latencies.
 
-- **Frame:** `COBS(message, CRC-16/CCITT little-endian)` and a `0x00`
-  delimiter. A damaged frame is dropped as a whole and reception recovers at
+- **Frame:** `COBS(message, CRC-16/CCITT little-endian)` between two `0x00`
+  delimiters. The first one keeps noise on the line from destroying the frame. A damaged frame is dropped as a whole and reception recovers at
   the next delimiter. The CRC detects transmission errors; it is no
   authentication.
 - **First byte:** protocol version (3 bits) and operation (5 bits). This byte
   keeps its place in every future version.
 - **Tags:** a message carries a one-byte id instead of the free-text `H`. The
   ESP32 keeps the last 32 tags and restores the text in the reply. The tags of
-  the latest timed N2 and N7 are kept until they are replaced, because their
+  the latest timed N2 and N7 sent to the UNO are kept until they are replaced, because their
   replies may come much later.
 - **Ranges:** the ESP32 checks values before encoding, since the generated
   encoder silently cuts bits. Loosely checked stock fields keep their old

@@ -126,20 +126,37 @@ static void damage() {
       uno.feed(0);
       assert(receive(good) == UartReceiver::Message);
     }
-    for (unsigned lost = 0; lost < good.len; ++lost) {
+    for (unsigned lost = 1; lost < good.len; ++lost) { // 0 only protects from noise
       auto bad = good;
       memmove(bad.bytes + lost, bad.bytes + lost + 1, --bad.len - lost);
       assert(receive(bad) != UartReceiver::Message);
       uno.feed(0);
     }
   }
+  // Noise or a lost delimiter must not take the next message with it: the
+  // release of the stick is sent once.
+  uno.feed(0xff);
+  assert(receive(driveNeutralFrame()) == UartReceiver::Message);
+  auto open = encode("{\"N\":121}");
+  --open.len;
+  receive(open);
+  unsigned messages = 0;
+  const auto release = driveNeutralFrame();
+  for (unsigned i = 0; i < release.len; ++i) messages += uno.feed(uint8_t(release.bytes[i])) == UartReceiver::Message;
+  assert(messages == 2 && uno.op() == UART_OP_ARCADE);
   for (unsigned i = 0; i < 1000; ++i) assert(uno.feed(0xff) == UartReceiver::None); // bounded buffer
   uno.feed(0);
   assert(receive(encode("{\"N\":121}")) == UartReceiver::Message);
 }
 static void tag_table() {
   Tags t;
-  const auto drive = t.id("long drive", Tags::Hold::Drive), light = t.id("long light", Tags::Hold::Light);
+  const auto timed = [&](const char* tag, const char* rest) {
+    return command(FlatJson{"{\"H\":\"" + std::string(tag) + "\"," + rest + "}"}, t, true);
+  };
+  const auto drive = t.id("long drive"), light = t.id("long light");
+  sent(timed("long drive", "\"N\":2,\"D1\":3,\"D2\":9,\"T\":60000"), t);
+  sent(timed("long light", "\"N\":7,\"D1\":0,\"T\":60000"), t);
+  timed("refused", "\"N\":7,\"D1\":0,\"T\":60000"); // never reaches the UART
   const auto d = t.id("d");
   assert(t.id("d") == d && t.id("t") != d);
   for (int i = 0; i < 1000; ++i) {

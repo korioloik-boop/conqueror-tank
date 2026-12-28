@@ -55,7 +55,11 @@ static void dispatch_task(void*) {
     if(xSemaphoreTake(tx_mux,portMAX_DELAY)==pdTRUE) {
       const uint32_t now=millis();
       bool wrote=false;
-      dispatcher.tick(now,[&](const cd::Frame& f,bool urgent){return wrote=uart_write(f,urgent,now);});
+      dispatcher.tick(now,[&](const cd::Frame& f,bool urgent){
+        wrote=uart_write(f,urgent,now);
+        if(wrote)uno_link::sent(f,tags);
+        return wrote;
+      });
       // The firmware check only uses ticks without any other traffic.
       cd::Frame probe;
       if(!wrote&&!dispatcher.metrics().pending&&uno.probe(now,probe)&&uart_write(probe,false,now))uno.probed(now);

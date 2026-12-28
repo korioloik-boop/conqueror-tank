@@ -22,10 +22,10 @@ class Tags {
 public:
   static constexpr uint8_t Slots = 32;
   // N2 and N7 are acknowledged when their time is over, possibly minutes
-  // later. The latest one of each kind is never evicted.
-  enum class Hold : uint8_t { No, Drive, Light };
+  // later. The latest one of each kind sent to the UNO is never evicted.
+  enum class Hold : uint8_t { Drive, Light };
 
-  uint8_t id(const char* text, Hold hold = Hold::No) {
+  uint8_t id(const char* text) {
     uint8_t slot = Slots;
     for (uint8_t i = 0; i < Slots && slot == Slots; ++i)
       if (used_[i] && !strcmp(text_[i], text)) slot = i;
@@ -35,9 +35,9 @@ public:
       snprintf(text_[slot], sizeof(text_[slot]), "%s", text);
     }
     used_[slot] = ++clock_;
-    if (hold != Hold::No) held_[hold == Hold::Drive ? 0 : 1] = slot;
     return slot;
   }
+  void hold(Hold kind, uint8_t id) { held_[uint8_t(kind)] = id; }
   const char* text(uint8_t id) const {
     return id < Slots && used_[id] ? text_[id] : nullptr;
   }
@@ -114,7 +114,6 @@ private:
 template<class Doc>
 cd::Frame command(const Doc& doc, Tags& tags, bool matched) {
   using Kind = cd::Kind;
-  using Hold = Tags::Hold;
   cd::Frame invalid;
   if (!doc.field("N").whole(1, camera_intent_wire::Opcode)) return invalid;
   const uint8_t n = uint8_t(doc.field("N").value);
@@ -137,7 +136,7 @@ cd::Frame command(const Doc& doc, Tags& tags, bool matched) {
       const uint32_t t = stock.duration();
       if (!stock.ok()) return invalid;
       return UNO_FRAME(Kind::DriveDiscrete, n, CarTimed, CAR_TIMED, UART_OP_CAR_TIMED,
-                       tags.id(h, t ? Hold::Drive : Hold::No), a, b, t);
+                       tags.id(h), a, b, t);
     }
     case 3: {
       const uint8_t a = stock.byte("D1"), b = stock.byte("D2");
@@ -160,7 +159,7 @@ cd::Frame command(const Doc& doc, Tags& tags, bool matched) {
       const uint32_t t = stock.duration();
       if (!stock.ok()) return invalid;
       return UNO_FRAME(Kind::Light, n, LightTimed, LIGHT_TIMED, UART_OP_LIGHT_TIMED,
-                       tags.id(h, t ? Hold::Light : Hold::No), a, r, g, b, t);
+                       tags.id(h), a, r, g, b, t);
     }
     case 8: {
       const uint8_t a = stock.byte("D1"), r = stock.byte("D2"), g = stock.byte("D3"), b = stock.byte("D4");
@@ -229,6 +228,16 @@ cd::Frame command(const Doc& doc, Tags& tags, bool matched) {
     default:
       return invalid;
   }
+}
+
+// Call for each frame handed to the UART. A timed command that was refused or
+// cancelled before this point must not take the place of the running one.
+inline void sent(const cd::Frame& f, Tags& tags) {
+  if (f.opcode != 2 && f.opcode != 7) return;
+  uart_frame::Collector frame;
+  for (uint8_t i = 0; i < f.len; ++i)
+    if (frame.feed(uint8_t(f.bytes[i])))
+      tags.hold(f.opcode == 2 ? Tags::Hold::Drive : Tags::Hold::Light, frame.body()[1]);
 }
 
 // What the ESP32 knows about the firmware on the UNO.
