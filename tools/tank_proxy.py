@@ -144,7 +144,8 @@ MAX_HEADER = 4096
 MAX_FRAME = 2 * 1024 * 1024
 
 async def _iter_mjpeg(reader):
-    """Bounded reader of Content-Length MJPEG parts. Corruption forces reconnect."""
+    """Bounded reader of Content-Length MJPEG parts. Corruption forces reconnect.
+    Yields each JPEG with the camera's X-Frame-Sequence, or None without one."""
     buf = bytearray()
     while True:
         while b"\r\n\r\n" not in buf:
@@ -174,7 +175,8 @@ async def _iter_mjpeg(reader):
         del buf[:n]
         if not (frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9")):
             raise ValueError("invalid JPEG markers")
-        yield frame
+        seq = re.search(rb"(?im)^X-Frame-Sequence:\s*(\d{1,10})\s*$", head)
+        yield frame, int(seq.group(1)) if seq else None
 
 
 async def _read_video(operator, lease, queue):
@@ -188,12 +190,12 @@ async def _read_video(operator, lease, queue):
                     r.raise_for_status()
                     if not r.headers.get("Content-Type","").lower().startswith("multipart/x-mixed-replace"):
                         raise ValueError("upstream is not MJPEG")
-                    async for frame in _iter_mjpeg(r.content):
+                    async for frame, seq in _iter_mjpeg(r.content):
                         if not operator.owns(lease):
                             break
                         lease.latest=frame
                         if queue.full():queue.get_nowait()
-                        queue.put_nowait(frame)
+                        queue.put_nowait((frame,seq))
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
             pass  # never log a URL carrying access/session identifiers
         finally:
@@ -217,9 +219,10 @@ async def stream(request):
             done,_=await asyncio.wait({pending,closed},return_when=asyncio.FIRST_COMPLETED)
             if closed in done or not operator.owns(lease):
                 break
-            frame=pending.result()
+            frame,seq=pending.result()
             pending=None
-            part=b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"%len(frame)+frame
+            number=b"" if seq is None else b"X-Frame-Sequence: %d\r\n"%seq
+            part=b"\r\n--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n%s\r\n"%(len(frame),number)+frame
             await asyncio.wait_for(resp.write(part),2)
     except (ConnectionError,asyncio.TimeoutError):
         pass
