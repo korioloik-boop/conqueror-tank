@@ -65,7 +65,7 @@ movement on its own.
 
 | Layer | Responsibility |
 | --- | --- |
-| Browser | One sampled operator snapshot → radial 0.35 dead zone / strength and signed body demand. Keyboard and touch use existing discrete physical direction conventions with selected cap included in demand magnitude. No track mix or new smoothing timer. |
+| Browser | One sampled operator snapshot → signed body demand. Gamepad uses radial 0.35 dead zone / strength; touch uses discrete directions; keyboard uses held-key virtual steering (#59) with the same cap and full-deflection convention. No track mixing or motor-output ramp. |
 | Host proxy | Same admitted operator, validates N122 shape/range for pilot permission, forwards demand; normalizes neutral to STOP and renews/clears the existing lease. |
 | ESP32 | Bounded admission, opaque frame with latest-drive classification, canonical neutral STOP, existing generation/queue/lease/STOP ordering. No mixing. |
 | UNO | Decode signed body demand, calculate one bounded signed track pair, pass both through existing manual ramp and optional straight heading assist; the stock driver consumes the two ramped targets. |
@@ -102,7 +102,8 @@ sector transition in the DS4 Arcade input and no minimum sustainable
 motor PWM assumption.
 
 Keyboard/touch forward, reverse and pivots retain their old signs.
-Discrete diagonals use forward-to-turn ratio 3:1, preserving the old
+Touch and fully deflected virtual keyboard diagonals use forward-to-turn
+ratio 3:1, preserving the old
 2:1 full/half inner/outer pair to within one PWM code (old inner-pair
 floor versus uniform nearest rounding); all 0..255 selected caps were
 verified exactly. Specifically the reverse diagonal keyboard/touch
@@ -110,6 +111,10 @@ buttons preserve their original rear-path steering convention (back-left:
 negative forward, positive turn); this is distinct from the continuously
 steerable gamepad's nose-yaw direction, where X-right always requests
 nose-right even in reverse. No user mapping was silently inverted.
+The keyboard virtual turn increases only while A/D is held and immediately
+clears on release or cancellation; see
+[the explicit input policy](../COCKPIT.md#virtual-keyboard-joystick-59).
+The wire contract/mixer and existing physical ramp are unchanged.
 
 The DS4 command still comes from the normalized radial left stick, and
 its right stick still requests the existing camera direction. Sub-PWM

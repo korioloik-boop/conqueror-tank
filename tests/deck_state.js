@@ -12,7 +12,7 @@ function element(id){
     style:{},dataset:{},value:'90',textContent:'',className:'',attrs:{},
     setAttribute(k,v){this.attrs[k]=String(v);},removeAttribute(k){delete this.attrs[k];},
     classList:{toggle(){},remove(){},contains(){return false;},add(){}},
-    addEventListener(name,fn){this[name]=fn;},setPointerCapture(){},blur(){},appendChild(){},
+    addEventListener(name,fn){this[name]=fn;},setPointerCapture(){},blur(){this.blurs=(this.blurs||0)+1;},appendChild(){},
   });
   return elements.get(id);
 }
@@ -156,23 +156,134 @@ console.log("Arcade intent: radial dead zone, bounded signed direction, symmetry
 // Real page functions and event handlers; no external controller or hardware.
 document.hidden=false;run('videoState(true,"LIVE");halt();selectProfile("keyboard",true)');
 const last=()=>JSON.parse(sent.at(-1));
-const key=(name,code,up=false,repeat=false)=>events.get(up?"keyup":"keydown")({key:name,code,repeat,preventDefault(){}});
+const key=(name,code,up=false,repeat=false,extra={})=>{
+  let prevented=false;
+  events.get(up?"keyup":"keydown")({key:name,code,repeat,...extra,preventDefault(){prevented=true;}});
+  return prevented;
+};
 const wheel=(dy)=>{let prevented=false;events.get('wheel')({deltaY:dy,preventDefault(){prevented=true;}});return prevented;};
 const tick=ms=>{now+=ms;run('cameraTick()');};
 function poll(ms=150){now+=ms;run('gpPoll()');}
 function expectNoSend(fn){const n=sent.length;fn();assert.equal(sent.length,n);}
+const turnTimer=intervals.find(x=>x.fn.name==="keyboardTurnTick");
+assert(turnTimer && turnTimer.ms===50,"virtual steering is serviced by a bounded UI timer");
+const turnTick=ms=>{now+=ms;turnTimer.fn();};
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"50");
 assert.equal(wheel(-1),false);assert.equal(run("selectedCap"),50);
 key("w","KeyW");assert.deepEqual(last(),{H:"t",N:122,D1:502,D2:0});
-key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:476,D2:-159});
-const keyVector=run('readKeyboardSnapshot().move');
-assert(Math.abs(Math.hypot(keyVector.x,keyVector.y)-1)<1e-12,"diagonal keyboard direction is normalized");
-assert.equal(keyVector.x,keyVector.y);assert(keyVector.x<0);
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:502,D2:-17});
+const keyVector=run('readKeyboardSnapshot()');
+assert.equal(keyVector.forward,1);assert.equal(keyVector.turn,-1);assert.equal(keyVector.steering,true);
+expectNoSend(()=>turnTick(149));turnTick(1);
+assert(last().D2<-17 && last().D2>-159);
+assert.equal(run(`demandPWM(${last().D1},${last().D2})`),128);
+turnTick(150);assert.deepEqual(last(),{H:"t",N:122,D1:476,D2:-159});
+expectNoSend(()=>turnTick(1000)); // saturated virtual axis does not spam
 key("+","Equal");assert.equal(run("selectedCap"),60);assert.equal(run(`demandPWM(${last().D1},${last().D2})`),153);
-key("w","KeyW",true);key("a","KeyA",true);assert.equal(last().N,100);
+// Releasing just the turn key is immediate straight motion, no virtual decay.
+key("a","KeyA",true);assert.deepEqual(last(),{H:"t",N:122,D1:600,D2:0});
+key("w","KeyW",true);assert.equal(last().N,100);
+expectNoSend(()=>turnTick(1000));
 key("w","KeyW");key(" ","Space");assert.equal(last().N,100);expectNoSend(()=>key("w","KeyW",false,true));key("w","KeyW");key("s","KeyS");assert.equal(last().N,100);
 key("w","KeyW",true);key("s","KeyS",true);run('halt()');
-run("centerCamera()");assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
+// At full virtual deflection all 16 held-key combinations agree with the
+// existing discrete compatibility mapping. Opposite directions cancel the
+// corresponding axis; reverse steering continues to describe the rear path.
+const dirs=[[6,2,8],[3,9,4],[5,1,7]];
+for(let mask=0;mask<16;mask++){
+  const held=["N","S","W","E"].filter((_,i)=>mask&(1<<i));
+  run(`inputSources.keyboard.driveKeys=new Set(${JSON.stringify(held)})`);
+  const sample=run("readKeyboardSnapshot()");
+  const f=Number(!!(mask&1))-Number(!!(mask&2));
+  const t=Number(!!(mask&8))-Number(!!(mask&4));
+  assert.equal(sample.forward,f);assert.equal(sample.turn,t);
+  assert.deepEqual(Array.from(run("keyboardDemand(readKeyboardSnapshot(),1,128)")),
+    Array.from(run(`directionDemand(${dirs[f+1][t+1]},128)`)));
+}
+run('clearKeyboardDrive();selectedCap=50;renderSpeed()');
+// Pivot rises in the requested virtual axis; duplicate OS repeat does not
+// restart it or send a command, and delayed timers produce just one latest target.
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-50});
+expectNoSend(()=>key("a","KeyA",false,true));
+expectNoSend(()=>turnTick(50));turnTick(100);assert(last().D1===0 && last().D2<-50 && last().D2>-502);
+const lateStart=sent.length;turnTick(1200);assert.equal(sent.length,lateStart+1);
+assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-502});
+// Opposing A/D cancel immediately; release one while the other is held
+// starts only the new direction, without carrying the previous magnitude.
+key("d","KeyD");assert.equal(last().N,100);
+expectNoSend(()=>turnTick(300));
+key("a","KeyA",true);assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:50});
+key("d","KeyD",true);assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+// W/S is immediate even while A/D progresses. Reverse diagonals retain
+// the previous rear-path convention and never exceed the established cap.
+key("s","KeyS");assert.deepEqual(last(),{H:"t",N:122,D1:-502,D2:0});
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:-502,D2:17});
+turnTick(300);assert.deepEqual(last(),{H:"t",N:122,D1:-476,D2:159});
+key("s","KeyS",true);assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-50});
+key("a","KeyA",true);assert.equal(last().N,100);
+// Opt-in G belongs only to a truly straight held-key intent. Both opposite
+// steering keys still represent deliberate steering, not explicit straight.
+element("gyroAssist").checked=true;element("gyroAssist").onchange();
+key("w","KeyW");assert.equal(last().G,1);
+key("d","KeyD");assert(!("G" in last()));assert(last().D2>0);
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:502,D2:0});
+key("d","KeyD",true);assert(last().D2<0 && Math.abs(last().D2)<159 && !("G" in last()));
+key("a","KeyA",true);assert.equal(last().G,1);
+key("w","KeyW",true);assert.equal(last().N,100);
+element("gyroAssist").checked=false;element("gyroAssist").onchange();
+// Never issue commands or swallow native keyboard shortcuts/IME events.
+for(const [name,code,modifier] of [["w","KeyW","ctrlKey"],["s","KeyS","metaKey"],
+                                    ["d","KeyD","altKey"],["a","KeyA","isComposing"]]){
+  expectNoSend(()=>assert.equal(key(name,code,false,false,{[modifier]:true}),false));
+  expectNoSend(()=>assert.equal(key(name,code,true,false,{[modifier]:true}),false));
+}
+key("w","KeyW");key("d","KeyD");assert.equal(last().N,122);
+assert.equal(key("Control","ControlLeft",false,false,{ctrlKey:true}),false);
+assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+expectNoSend(()=>key("w","KeyW",false,true)); // held before shortcut cannot restart
+key("Control","ControlLeft",true);
+expectNoSend(()=>key("d","KeyD",false,true));
+key("w","KeyW",true);key("d","KeyD",true);
+// Shortcuts, edited fields and the gyro option are not a STOP for an explicitly
+// selected robot mode. Space is. The option also gives keyboard focus back.
+run('modeClick(1)');assert.equal(last().N,101);
+for(const [name,code,flag] of [["Control","ControlLeft","ctrlKey"],["Alt","AltLeft","altKey"],["Meta","MetaLeft","metaKey"]]){
+  expectNoSend(()=>{key(name,code,false,false,{[flag]:true});key(name,code,true);});
+}
+const field={tagName:"INPUT"};
+expectNoSend(()=>{document.activeElement=field;events.get("focusin")({target:field});document.activeElement=null;});
+const blurs=element("gyroAssist").blurs||0;
+expectNoSend(()=>element("gyroAssist").onchange());
+assert.equal(element("gyroAssist").blurs,blurs+1);
+assert(run('pilotIntent&&automaticPilot'));
+key(" ","Space");assert.equal(last().N,100);assert(!run('pilotIntent'));
+// Entering an editable element cancels existing motion/turn and pending keys.
+key("w","KeyW");key("a","KeyA");
+const input={tagName:"INPUT"};
+document.activeElement=input;events.get("focusin")({target:input});
+assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+expectNoSend(()=>assert.equal(key("w","KeyW",false,false,{target:input}),false));
+document.activeElement=null;
+expectNoSend(()=>key("a","KeyA",false,true)); // focus restoration is not a new press
+key("w","KeyW",true);key("a","KeyA",true);
+key("w","KeyW");key("a","KeyA");events.get("blur")();
+assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+expectNoSend(()=>key("a","KeyA",false,true));
+key("w","KeyW",true);key("a","KeyA",true);
+key("w","KeyW");key("d","KeyD");document.hidden=true;events.get("visibilitychange")();
+assert.equal(last().N,100);expectNoSend(()=>turnTick(500));document.hidden=false;
+expectNoSend(()=>key("d","KeyD",false,true));
+key("w","KeyW",true);key("d","KeyD",true);
+key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-50}); // fresh press
+key("a","KeyA",true);assert.equal(last().N,100);
+// A held key pressed at a zero cap is not deferred until cap is raised.
+run('selectedCap=0;renderSpeed()');expectNoSend(()=>key("d","KeyD"));
+expectNoSend(()=>key("+","Equal"));expectNoSend(()=>turnTick(500));
+assert.equal(run('inputSources.keyboard.driveKeys.size'),0);
+key("d","KeyD",true);
+key("d","KeyD");assert(last().N===122 && last().D2>0);key("d","KeyD",true);assert.equal(last().N,100);
+console.log("Virtual WASD: paced turn growth, immediate release, all key combinations, gyro and modifier/focus gates");
+run("selectedCap=60;renderSpeed();centerCamera()");assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
 expectNoSend(()=>{key("ArrowUp","ArrowUp");tick(150);key("ArrowUp","ArrowUp",true);});
 document.documentElement.requestFullscreen();
 element("feed").requestPointerLock=()=>{document.pointerLockElement=element("feed");events.get("pointerlockchange")();};
@@ -214,7 +325,8 @@ element("feed").mousemove({movementX:0,movementY:3});expectNoSend(()=>tick(150))
 run('centerCamera()');key("ArrowLeft","ArrowLeft");
 const desktopStart=sent.length;element("feed").mousemove({movementX:25,movementY:-25});tick(150);
 assert.deepEqual(sent.slice(desktopStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:96},{H:"t",N:5,D1:2,D2:84}]);
-assert.equal(run('heldDir()'),9);key("ArrowLeft","ArrowLeft",true);
+assert.equal(run('readKeyboardSnapshot().forward'),0);
+assert.equal(run('readKeyboardSnapshot().turn'),0);key("ArrowLeft","ArrowLeft",true);
 key("w","KeyW");events.get("blur")();
 assert.equal(last().N,100);assert.equal(run("locked()"),false);
 expectNoSend(()=>key("w","KeyW",false,true));
@@ -391,6 +503,21 @@ expectNoSend(()=>run("halt(true)")); // no silent STOP drop; the admitted link c
 assert.equal(run("wsUp"),false);
 assert.equal(run("wantsSession"),false);
 console.log("Dispatcher statuses distinguish query backpressure, stale camera targets and motion; unconfirmed STOP closes session");
+
+// Intermediate virtual-turn submission can also hit WS backpressure. In
+// that case STOP uses the existing link-revocation fallback, and a fresh
+// connection cannot silently resume the old held turn.
+element("sessionBtn").onclick();WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
+run('videoState(true,"LIVE");selectProfile("keyboard")');
+key("d","KeyD");assert(last().N===122 && last().D2>0);
+WS.last.bufferedAmount=1100;
+expectNoSend(()=>turnTick(150));assert(!run("wsUp")&&!run("wantsSession"));
+assert.equal(run("inputSources.keyboard.driveKeys.size"),0);
+element("sessionBtn").onclick();WS.last.onopen();WS.last.onmessage({data:"{link_up}"});
+run('videoState(true,"LIVE")');
+expectNoSend(()=>turnTick(500));expectNoSend(()=>key("d","KeyD",false,true));
+key("d","KeyD",true);
+console.log("Failed virtual-turn update revokes session; reconnect has no held input replay");
 
 // Local intent transitions only: no external socket or controller. The
 // submission function's return value alone must not forget an earlier intent.

@@ -127,8 +127,9 @@ for different module revisions.
 ### The cockpit, proxy, and CLI
 
 The browser cockpit supports explicit keyboard/mouse, standard DualShock 4,
-and touch profiles. WASD selects direction independently of the selected PWM
-cap; in fullscreen the operator can deliberately capture the mouse for camera
+and touch profiles. W/S sets direction immediately; holding A/D increases
+a virtual steering request within the selected PWM cap, with immediate release.
+In fullscreen the operator can deliberately capture the mouse for camera
 control. Standard DualShock uses continuous Arcade Drive, the right stick for camera
 direction, and Square to center the camera. The video diagnostics and camera target
 overlay remain local. See [controls, profiles and tests](COCKPIT.md).

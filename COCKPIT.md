@@ -30,7 +30,7 @@ existing independent firmware and proxy pilot leases are unchanged.
 
 | Profile | Movement | Camera |
 | --- | --- | --- |
-| Keyboard | WASD, combinations for diagonals. +/− adjusts the selected PWM cap by 10% (initially 50%; zero stops). | Click Fullscreen, then deliberately click video to lock the mouse. Move mouse or arrows to choose direction. Wheel changes only the drive cap while locked; normal page scroll works outside capture. Escape releases and stops. |
+| Keyboard | W/S immediately select forward/reverse; holding A/D progressively increases a virtual turn request. +/− adjusts the selected PWM cap by 10 percentage points (initially 50%; zero stops). | Click Fullscreen, then deliberately click video to lock the mouse. Move mouse or arrows to choose direction. Wheel changes only the drive cap while locked; normal page scroll works outside capture. Escape releases and stops. |
 | DualShock 4, Arcade | Standard left stick: Y sets forward/reverse, X sets turn. Both tracks vary continuously with the input outside the dead zone. | Standard right stick chooses direction, not camera speed. |
 | Touch | Hold an arrow in Controls & settings; release or cancel to stop. +/− controls cap. | Absolute target sliders. |
 
@@ -55,10 +55,10 @@ of its controller. Game-character rigid-body, damping and virtual camera
 physics are not suitable here: the UNO remains responsible for its physical
 servo and motor trajectories, with no additional software inertia.
 
-- WASD combines opposing key states into a normalized direction before using
-  the same eight-way track geometry and selected cap. A diagonal does not
-  increase the maximum PWM. Keyboard input is still applied on its normal
-  key events; it is not delayed to a new game update timer.
+- WASD reads held keys into independent forward and virtual-turn axes;
+  opposing keys cancel their axis. Forward/reverse and key release remain
+  immediate. Only a **held steering request** increases over time (see below);
+  there is no additional physical-motion ramp or key-repeat dependency.
 - Pointer-lock mouse displacement, arrow-key look intent, pending touch angles
   and gamepad look intent each retain separate state. The selected profile's
   existing 150 ms camera tick reads a snapshot once. Arrow direction has
@@ -79,8 +79,9 @@ servo and motor trajectories, with no additional software inertia.
   neutral. Stale pad look snapshots are discarded at the neutral gate.
 
 All focus, profile, pointer capture, session loss and STOP handling clears
-pending input as before. No new send timer, increased UART cadence,
-firmware speed or mechanical calibration is introduced. Host tests exercise
+pending input as before. A 150 ms rate limit applies to intermediate keyboard
+turn-intent updates; ordinary key edges remain immediate. No new physical
+motion model, firmware speed or mechanical calibration is introduced. Host tests exercise
 actual browser handlers, radial boundary/diagonal cases, copied pad snapshots,
 body-demand mapping, STOP/re-arm and the existing camera waypoint sequence. Physical
 controller behavior still requires the owner's ordinary stationary comparison.
@@ -98,15 +99,61 @@ the right track without the old sector jump; X alone requests rotation.
 There is integer transport/PWM rounding and 150 ms analog coalescing.
 The requested values are duty cycle, not measured speed.
 
-DS4's sole Arcade scheme retains the right-stick camera mapping, keyboard
-and touch retain their former directional geometry/selected caps through the
-same body-intent contract, and no new smoothing or minimum duty is added.
+DS4's sole Arcade scheme retains the right-stick camera mapping. Touch
+retains its discrete directional geometry; the keyboard retains the same
+geometry at full virtual deflection and the same selected cap, through the
+same body-intent contract. No additional motor-output smoothing or minimum
+duty is added.
 Neutral or STOP bypasses the analog send throttle as before. If the optional
 [gyro assistance](docs/manual-heading-assist.md) is enabled, the browser sends
 G only for explicitly straight forward/backward input, before transport
 quantization; a deliberate turn omits it even when rounding would make
 the paired PWM equal. The actual tracked chassis response still requires
 an owner hardware check.
+
+### Virtual keyboard joystick (#59)
+
+Inspired by WPILib's
+[KeyboardJoystick](https://github.com/wpilibsuite/allwpilib/blob/v2026.2.1/simulation/halsim_gui/src/main/native/cpp/DriverStationGui.cpp),
+we keep the held-key state separate from the requested motor demand.
+Unlike the simulation's decaying axes, this cockpit never retains a virtual
+steering request after its source is released.
+
+- **W/S:** immediate selected forward/reverse cap. No UI acceleration
+  filter; the existing UNO ramp still controls actual duty-cycle changes.
+- **A/D:** a new effective steering direction starts at 10% of its available
+  turn amplitude and reaches 100% of that amplitude linearly in 300 ms of
+  held input. The internal constants `KEYBOARD_TURN_START` and
+  `KEYBOARD_TURN_RISE_MS` describe the input response, not motor speed.
+  The timer checks every 50 ms and submits intermediate changed targets
+  no more often than 150 ms, without a catch-up burst; key edges and cap
+  changes retain immediate submission. A busy browser can delay an intermediate
+  update; the elapsed-time calculation never creates a sequence of late targets.
+- With W/S held, full A/D deflection is limited to the old 3:1 forward/turn
+  body-vector ratio (approximately 2:1 outer/inner track target), with the
+  same selected radial cap. A/D alone requests a pivot with its magnitude
+  increasing to the cap. The established keyboard rear-path steering remains:
+  S+A requests nose-right while reversing, unlike the gamepad's nose-yaw
+  convention. Neither convention changes the command protocol.
+- Releasing A/D returns to zero turn on that event; releasing the last
+  movement key sends STOP immediately. Opposing directions cancel their axis,
+  and a new or reversed effective turn starts fresh. No decaying residual
+  input or old timer tick may restart movement. Explicit gyro assistance
+  stays off while either A/D key is held, even when both cancel or a very small
+  input would round to zero turn.
+- Ctrl/Meta/Alt/AltGraph combinations and IME composition cannot issue drive
+  commands. If keyboard piloting was active, they release the held keys, as if
+  the operator let go, without intercepting the native shortcut. Focusing an
+  editable control does the same. Neither is a STOP: a running Line, Obstacle
+  or Follow mode and mouse capture continue. Page blur/hide and link/profile
+  changes still stop everything.
+  A repeated key event after a reset cannot rearm motion; a fresh key press
+  is required. Space remains the explicit unmodified global STOP shortcut.
+
+This is virtual input shaping, not a velocity estimate or another physical
+acceleration/deceleration controller. Gamepad, touch, camera, bridge,
+UNO, lease and wire contract remain unchanged. Actual perceived steering
+response requires owner verification.
 
 Standard DualShock button mapping: **Square/B3 is index 2** (Center); Triangle
 (index 3) stops immediately; Circle and Options are STOP aliases; Cross takes
