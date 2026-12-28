@@ -32,8 +32,8 @@ public:
   void ApplicationFunctionSet_SerialPortDataAnalysis(void);
 
 public: /*CMD*/
-  void CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get);
-  void CMD_TraceModuleStatus_xxx0(uint8_t is_get);
+  void CMD_UltrasoundModuleStatus_xxx0(uint8_t is_get, uint8_t id);
+  void CMD_TraceModuleStatus_xxx0(uint8_t is_get, uint8_t id);
   void CMD_Car_LeaveTheGround_xxx0(uint8_t is_get);
 
   void CMD_inspect_xxx0(void);
@@ -54,6 +54,8 @@ public: /*CMD*/
   void CMD_TrajectoryControl_xxx0(void);
 
 private:
+  void HandleMessage(uint8_t op, uint8_t *body, uint8_t length);
+
   /*Sensor Raw Value*/
   float VoltageData_V;        //Battery Voltage Value
   uint16_t UltrasoundData_cm; //Ultrasonic Sensor Value (cm)
@@ -75,7 +77,6 @@ public:
   const uint8_t FollowDetection = 20;     // follow-mode lock-on distance (cm); decoupled from obstacle
   const uint8_t ObstacleTurnSpeed = 250;  // kept at 250: below ~150 one motor briefly stalls from a standstill (the one-track artifact). "Gentler" is done via shorter turn TIME in the obstacle handler instead.
 
-  String CommandSerialNumber;
   //uint8_t Rocker_CarSpeed = 255;
   uint8_t Rocker_temp;
 

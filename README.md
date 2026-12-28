@@ -50,11 +50,12 @@ browser / gamepad  ──WiFi──>  proxy stack (host)  ──WiFi──>  ESP
                               deck_server                                             + N120/N122
 ```
 
-- The **UNO** speaks a small JSON protocol over serial: numbered commands like
+- The **UNO** executes numbered commands that reach it as compact
+  [binary messages](docs/uart-protocol.md) over serial:
   `N102` (rocker drive), `N5` (servo pan/tilt), `N101` (line/obstacle/follow
   mode), `N21` (rangefinder), plus our `N120`, `N122` and `N123` (below).
 - The **ESP32** (`esp32-cam-sta/`) joins your WiFi in station mode, serves the
-  cockpit and the camera, and forwards commands to the UNO over `Serial2`
+  cockpit and the camera, and translates JSON commands for the UNO on `Serial2`
   (GPIO3 RX / GPIO40 TX at 9600 baud). It exposes HTTP on port 80, the MJPEG
   stream on 81, a WebSocket on 82, and a raw TCP command port on 100.
 - The **deck** (`deck/index.html`) is a single-page cockpit: live video, touch
@@ -213,9 +214,12 @@ Planned additions (hardware on the way):
 
 The tank kit, its schematics, its app, and the original UNO firmware in
 `ConquerorCar_Driver_20220311/` are ELEGOO's work; see the links at the top.
-That directory also bundles third-party Arduino libraries (ArduinoJson, I2Cdev,
+That directory also bundles third-party Arduino libraries (I2Cdev,
 MPU6050, PinChangeInt, and, in the full kit, FastLED and IRremote), each under
 its own license.
+
+The generated `uart_link_bp` files come from bitproto (BSD-3-Clause, see
+`protocol/LICENSE-bitproto.txt`).
 
 Everything else in this repository, the ESP32 `esp32-cam-sta` firmware, the
 deck, the `tools/` proxy stack, `tankctl.py`, and the tuner, is released under

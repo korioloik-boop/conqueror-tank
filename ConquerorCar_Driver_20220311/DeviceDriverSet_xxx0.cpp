@@ -29,12 +29,17 @@ void DeviceDriverSet_RBGLED::DeviceDriverSet_RBGLED_Render(CRGB colour)
   // edge and lengthen that pulse. Every caller requests its colour again on
   // the next loop, so a change simply waits for the gap between pulses.
   if (!DeviceDriverSet_Servo::DeviceDriverSet_Servo_betweenPulses()) return;
+  // The LED takes a new colour only after 280 us without data. Do not record a
+  // colour as shown when it would come too early; the next loop repeats it.
+  static uint32_t sentAt;
+  if (uint32_t(micros() - sentAt) < 300) return;
   // Only the actual display path transmits WS2812 bits; idle duplicate frames
   // are unnecessary.
   if (!lastRefresh.changed(colour.r, colour.g, colour.b, FastLED.getBrightness()))
     return;
   leds[0] = colour;
   FastLED.show();
+  sentAt = micros();
 }
 void DeviceDriverSet_RBGLED::DeviceDriverSet_RBGLED_xxx(uint16_t Duration, uint8_t Traversal_Number, CRGB colour)
 {
@@ -51,6 +56,9 @@ void DeviceDriverSet_RBGLED::DeviceDriverSet_RBGLED_xxx(uint16_t Duration, uint8
 void DeviceDriverSet_RBGLED::DeviceDriverSet_RBGLED_Init(uint8_t set_Brightness)
 {
   FastLED.addLeds<NEOPIXEL, PIN_RBGLED>(leds, NUM_LEDS);
+  // By default a second transfer within 2.5 ms waits inside FastLED, so it could
+  // still start in a servo pulse that began after the check in _Render().
+  FastLED.setMaxRefreshRate(0);
   FastLED.setBrightness(set_Brightness);
   lastRefresh.reset();
 }

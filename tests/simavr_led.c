@@ -14,6 +14,7 @@
 #include <simavr/avr_twi.h>
 #include <simavr/avr_uart.h>
 #include <simavr/parts/i2c_eeprom.h>
+#include "simavr_link.h"
 
 static avr_t *a;
 static avr_irq_t *uart, *battery_adc;
@@ -27,6 +28,8 @@ static struct {
     avr_cycle_count_t rise, last_rise;
     unsigned frames, bits, black_frames, during_pulse;
     uint32_t shift, pixel;
+    avr_cycle_count_t last_fall;
+    unsigned min_gap_us;
     int high, touched;
 } led;
 
@@ -57,6 +60,8 @@ static void led_irq(avr_irq_t *irq, uint32_t value, void *arg) {
     if(high) {
         // WS2812 frame latch gap is far longer than any within-pixel bit.
         if(a->cycle-led.last_rise>800 || !led.last_rise) {
+            const unsigned gap=(unsigned)((a->cycle-led.last_fall)/16);
+            if(led.last_fall && gap<led.min_gap_us) led.min_gap_us=gap;
             led.bits=0;
             led.shift=0;
             led.touched=pan.high || tilt.high;
@@ -73,6 +78,7 @@ static void led_irq(avr_irq_t *irq, uint32_t value, void *arg) {
             if(!led.pixel) ++led.black_frames;
         }
     }
+    if(!high) led.last_fall=a->cycle;
     led.high=high;
 }
 static void run_ms(unsigned ms) {
@@ -83,7 +89,9 @@ static void run_ms(unsigned ms) {
     }
 }
 static void send(const char *msg) {
-    while(*msg) {avr_raise_irq(uart,(unsigned char)*msg++);run_ms(2);}
+    unsigned char wire[32];
+    const unsigned n=link_encode(msg,wire);
+    for(unsigned i=0;i<n;++i) { avr_raise_irq(uart,wire[i]); run_ms(2); }
     run_ms(70);
 }
 static int stopped(void) {
@@ -114,6 +122,7 @@ int main(int argc,char **argv) {
     avr_irq_register_notify(avr_io_getirq(a,AVR_IOCTL_IOPORT_GETIRQ('D'),IOPORT_IRQ_PIN4),led_irq,NULL);
     avr_irq_register_notify(avr_io_getirq(a,AVR_IOCTL_IOPORT_GETIRQ('B'),IOPORT_IRQ_PIN2),pulse_irq,&pan);
     avr_irq_register_notify(avr_io_getirq(a,AVR_IOCTL_IOPORT_GETIRQ('B'),IOPORT_IRQ_PIN3),pulse_irq,&tilt);
+    led.min_gap_us=UINT_MAX;
     run_ms(2500);
     led.during_pulse=0;
     unsigned before=led.frames, pan_before=pan.count, tilt_before=tilt.count;
@@ -149,6 +158,17 @@ int main(int argc,char **argv) {
     send("{\"N\":100}");
     before=led.frames;run_ms(400);
     check("standby stop resumes breathing and stays motionless",led.frames>before && led.frames-before<=15 && stopped());
+    // Colour changes in quick succession: the light ends in an active mode.
+    // Various durations hit various phases of the servo and main loops.
+    send("{\"N\":101,\"D1\":1}");
+    for(unsigned i=0;i<20;++i) {
+        char msg[80];
+        snprintf(msg,sizeof(msg),"{\"N\":7,\"D1\":0,\"D2\":200,\"D3\":%u,\"D4\":9,\"T\":%u}",i,41+i);
+        send("{\"N\":121}");send(msg);
+    }
+    send("{\"N\":100}");
+    printf("shortest pause between LED frames=%u us\n",led.min_gap_us);
+    check("every LED frame follows the 280 us reset pause",led.min_gap_us>=280);
     check("no LED transfer overlaps a servo pulse",led.during_pulse==0);
     avr_terminate(a);
     return 0;

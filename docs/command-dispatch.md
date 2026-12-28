@@ -1,10 +1,8 @@
 # ESP32 UART command dispatcher
 
-The UART still uses the existing JSON frame format, existing supported
-command IDs plus [N122 body demand](manual-motion-intent.md), [N123 camera direction](../CAMERA_MOTION.md#manual-camera-arcade-intent-61) and 9600 baud, 8N1. That is at most 960 bytes/s of wire
-payload, before device scheduling. A 49-byte both-track command takes
-roughly 51 ms on the wire, and two 31-byte camera requests at 10 Hz would
-consume 620 bytes/s alone. Motion, camera, light and read-only polling
+The UART carries [binary messages](uart-protocol.md) for the supported
+command IDs, including [N122 body demand](manual-motion-intent.md), [N123 camera direction](../CAMERA_MOTION.md#manual-camera-arcade-intent-61) and 9600 baud, 8N1. That is at most 960 bytes/s of wire
+payload, before device scheduling. Motion, camera, light and read-only polling
 must therefore share a bounded scheduler rather than race for FIFO space.
 
 ## Policy and scheduling
@@ -16,13 +14,14 @@ scheduled if motion was active or pending. A generation associated with
 the WebSocket at admission is retained on deferred outcome notices so
 a notice for an old connection cannot be relabelled for its replacement.
 
-- The ordinary queue contains at most eight frames of up to 95 bytes.
+- The ordinary queue contains at most eight frames.
   There is one separate replaceable keepalive, one global STOP slot, and
   two separate latest neutral slots (N122 drive-only, N123 camera-only).
   Global STOP, neutral N102/N120/N122/N123, and explicit N110 clear/programming
   cannot be refused because the ordinary queue is full. Legacy N102/N120
   neutral retains N100 normalization; N122/N123 canonicalize independently.
-  N110 retains its original frame and reply.
+  N110 retains its tagged reply; until the UNO firmware is known to match it is
+  sent as the text STOP.
 - A STOP is a barrier: cancel all earlier ordinary requests and pending
   renewals, clear motion intent, and hand off the STOP first. A **new**
   explicit request accepted after a barrier is ordered after it. An
@@ -65,10 +64,8 @@ a notice for an old connection cannot be relabelled for its replacement.
   timing guarantee follows from nominal tick/byte arithmetic.
 
 `command_dispatch.h` is the scheduler policy and uses opaque bounded bytes
-and a classified command. The existing cJSON parser and UART adapter in
-`serial_mux.cpp` supply that representation, including internal global STOP and domain neutral
-frames. This is the boundary for a future codec/baud change; neither is
-changed here. Validation remains limited to supported IDs and relevant
+and a classified command. `uno_link.h` supplies that representation, including internal
+global STOP and domain neutral frames; `serial_mux.cpp` connects it to cJSON and the UART. Validation remains limited to supported IDs and relevant
 existing selector/range checks, not a new strict JSON schema (#1).
 
 ## Admission versus execution
@@ -78,8 +75,8 @@ UNO UART replies. Example: `{"dispatch":"accepted","N":120,"ticket":12,"replaced
 means ticket 12 was admitted and one older request was superseded, **not**
 that the physical robot has reached a target. `busy` is queue pressure,
 `invalid` an unsupported or unrecognized command/selector, `not_owner`
-a nonadmitted transport, and `no_intent` a renewal without an active
-intent. Connectivity-only heartbeats do not consume UART queue slots.
+a nonadmitted transport, `no_intent` a renewal without an active
+intent, and `uno_firmware` a UNO that does not understand this ESP32. Connectivity-only heartbeats do not consume UART queue slots.
 Stock TCP framing and UNO replies are retained without extra status text.
 
 A bounded 16-notice queue publishes generation-tagged `cancelled` or

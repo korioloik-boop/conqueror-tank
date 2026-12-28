@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "simavr_link.h"
 
 static avr_t *a;
 static avr_irq_t *uart;
@@ -18,10 +19,9 @@ static char replies[1024];
 static size_t replies_len;
 static void capture_reply(avr_irq_t *irq, uint32_t value, void *arg) {
     (void)irq; (void)arg;
-    if(replies_len<sizeof(replies)-1) {
-        replies[replies_len++]=(char)value;
-        replies[replies_len]=0;
-    }
+    // Room for the NUL is always kept; a reply that does not fit is lost.
+    replies_len+=link_decode((unsigned char)value,replies+replies_len,
+                             (unsigned)(sizeof(replies)-replies_len));
 }
 static void reply_once(const char *expected) {
     const char *found=strstr(replies,expected);
@@ -43,7 +43,9 @@ static void run_ms(unsigned ms) {
     }
 }
 static void send(const char *msg) {
-    while(*msg) { avr_raise_irq(uart,(unsigned char)*msg++); run_ms(2); }
+    unsigned char wire[32];
+    const unsigned n=link_encode(msg,wire);
+    for(unsigned i=0;i<n;++i) { avr_raise_irq(uart,wire[i]); run_ms(2); }
     run_ms(70);
 }
 static void check(int expected,const char *label) {
