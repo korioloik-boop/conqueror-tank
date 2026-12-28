@@ -51,6 +51,9 @@ void DeviceDriverSet_RBGLED::DeviceDriverSet_RBGLED_xxx(uint16_t Duration, uint8
 void DeviceDriverSet_RBGLED::DeviceDriverSet_RBGLED_Init(uint8_t set_Brightness)
 {
   FastLED.addLeds<NEOPIXEL, PIN_RBGLED>(leds, NUM_LEDS);
+  // By default a second transfer within 2.5 ms waits inside FastLED, so it could
+  // still start in a servo pulse that began after the check in _Render().
+  FastLED.setMaxRefreshRate(0);
   FastLED.setBrightness(set_Brightness);
   lastRefresh.reset();
 }

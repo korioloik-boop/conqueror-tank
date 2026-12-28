@@ -107,6 +107,10 @@ new dedup behavior: `tools/test_uno_led_simavr.sh /path/to/old.elf --observe`.
 The passive check is also part of the manual `uno-linux` CI suite; the automatic
 Windows-only policy is unchanged. No board was flashed or physically operated.
 
+FastLED's default refresh limit is switched off for the same reason: a second
+colour change within 2.5 ms used to wait inside FastLED after the gap check and
+could then start in the middle of a pulse.
+
 ## Owner A/B comparison (still pending)
 
 With the owner participating, keep the platform stationary on a secure stand,
