@@ -30,10 +30,10 @@ pulse interval; no wider pulse interval is introduced.
 D2 = requested angle, clamped to each axis's envelope. Invalid IDs and
 missing/non-integer angles are ignored. `N106` retains 10-degree increments
 and center command; increments operate from the current requested target
-even after N5. Touch sliders, mouse/keyboard direction and standard gamepad direction send
-N5 targets without changing the protocol. Releasing input settles to and
-holds the most recent target, not a continuous velocity command. The UI
-position is the requested angle, not actual feedback from the SG90.
+even after N5. Touch sliders and Center retain N5. Mouse/arrow and right-stick
+direction use N123 below. Explicit N5/N106 replaces any active two-axis
+directional request; neutral N123 does not cancel an already requested absolute
+position. The UI shows requested position or direction, never SG90 feedback.
 
 `Speed` (45 by default) and `Accel` (8) are compile-time tunables: position
 is represented in 1/50-degree units and one tick is 20 ms. Defaults are
@@ -53,7 +53,97 @@ must be checked by the owner on stationary hardware. Build and tests are
 not physical validation. Do not expand any limit beyond the mount's safe
 range. No motion is actuated by the development tests.
 
-## Directional cockpit waypoint smoothing (#45)
+## Manual camera Arcade intent (#61)
+
+The browser now sends one compact signed two-axis request on its existing
+150 ms camera tick instead of calculating successive absolute waypoints:
+
+```json
+{"N":123,"D1":-1,"D2":-1}
+```
+
+| Field | Logical meaning |
+| --- | --- |
+| N | 123: renewable two-axis manual direction |
+| D1 | pan direction −1 / 0 / +1 (right / hold / left) |
+| D2 | tilt direction −1 / 0 / +1 (up / hold / down) |
+
+Both values must be whole-valued JSON numbers in −1..+1
+(`1`, `1.0` and `1e0` denote the same integer; fractions, booleans and strings are rejected). No magnitude, target angle, PID,
+velocity unit or automatic behavior is sent. UNO advances each requested
+axis toward its own calibrated limit with the **same** 45°/s ceiling and
+400°/s² acceleration at nominal 20 ms updates. An axis that
+was following a direction and now gets zero selects its current braking
+endpoint in full fixed-point precision. Zero does not touch an axis that is
+still moving to an explicit N5/N106 position, so panning during Center lets
+tilt finish centering. Both zeros end manual direction on both axes. At nominal full
+cruise the planned deceleration is 105 position units (2.1 degrees) over
+six ticks to rest; this is a planner property, not a guaranteed hardware
+stop distance or actual servo speed. At an endpoint the existing planner
+brakes before the bound. Direction changes retain the existing smooth
+reversal and no missed-tick catch-up rule. Servo channels remain attached.
+
+There is no need to set Center before accepting manual direction: the UNO
+already owns the internal position estimate. While directional input is
+active, the cockpit displays the last requested signs as arrows and dims
+its old position indicator. After release the angle of each axis moved
+this way remains unknown (`—`) until an explicit N5 request; nothing is inferred from time,
+UART admission or a servo acknowledgement. Center and touch sliders still
+request absolute calibrated positions. N106 remains compatible.
+
+The browser emits one compact frame at about 150 ms while held, and an
+explicit all-axis neutral on release. The mouse short-window threshold and
+180 ms activity window, arrow precedence and right-stick radial/eight-way
+mapping are retained. The ESP32 owns the same admitted operator, bounded
+queue and command status. It coalesces pending direction, discards pending
+N123 older than 300 ms, and has an independent 500 ms camera-intent lease.
+The host proxy has its own 450 ms camera lease (100 ms polling). The UNO
+has a 600 ms directional fallback lease; drive keepalive, read-only queries,
+LEDs and plain connection heartbeats do not renew it. Each layer waits for
+fresh explicit operator input, not a stale queued waypoint. Nominal timers
+and wire service are not measured stop latency.
+
+- Ordinary WASD/left-stick/touch-drive release is now a priority domain-only
+  canonical N122(0,0), not N100; it cannot cancel active camera direction.
+  N123(0,0) similarly does not stop or renew the motor stream.
+- Global N100/N110 STOP, focus/fullscreen/pointer-capture loss, video/session
+  loss, profile change, explicit Center and pad disconnect clear old input.
+  The transport revokes both domains on admitted-session close. N100/N110
+  stop **directional** camera mode; legacy finite absolute N5 motion remains
+  as previously requested. A failed neutral submission closes the session.
+- On normal input expiry the separate local lease brakes both camera axes.
+  A fresh held-pad session requires neutral re-arm; no stale samples replay.
+  A camera-only direction failure gates only the right stick. Drive release
+  and STOP stay responsive. An already accepted absolute N5/N106 is not
+  cancelled by an older directional lease or directional neutral.
+- The 95-byte frame bound, 9600 8N1 UART and eight-frame ordinary inbox stay
+  unchanged. Two reserved latest neutral slots prevent normal release from
+  being blocked by unrelated commands. N123 needs no per-renewal UNO reply;
+  ESP admission status is not position feedback. See [dispatcher policy](docs/command-dispatch.md).
+
+### Verification on the experimental stack
+
+Against the #59 stacked baseline (same UNO as #57), pinned AVR compilation
+reports 29,408 / 32,256 bytes flash (+670) and 1,048 / 2,048 static SRAM
+(+9), leaving 1,000 bytes for heap/stack. This is not a runtime memory
+measurement. Both S3 and WROVER compile-only builds, the real host planner,
+ESP dispatcher, browser and loopback proxy regressions were exercised. An
+ordinary simulated AVR camera run observes both PWM channels progressing on
+N123, continuing across N122 neutral, braking/holding on N123 neutral and
+global STOP, then returning on N5 Center. These are commanded pulse widths,
+not physical motion or confirmation that the observed jerk is fixed.
+
+Future Bitproto can encode the same two independent signed ternary fields
+(`pan_direction`, `tilt_direction`), with the neutral pair explicit and lease
+semantics unchanged. Absolute N5 remains a separate command; no codec or
+baud change is included. This experimental stacked branch needs matching
+ESP32 and UNO builds; older firmware does not understand N123.
+
+## Historical directional cockpit waypoint smoothing (#45)
+
+The earlier browser-only patch is recorded below for comparison. Its
+short-window mouse sampling was retained; #61 replaces its absolute
+6/7-degree waypoints and one-time braking lead with local UNO direction.
 
 The owner observed visible jerks in both camera axes while moving the mouse.
 This is distinct from the idle tilt twitch in #40; the LED refresh fix in #43
@@ -94,11 +184,9 @@ An ordinary host replay through the actual production `CameraMotion.h` with
 The replay uses independent 0/20/40 ms delivery phase and optionally ordinary
 20 ms variation in alternating packet arrivals. It checks the real fixed-point
 planner's velocity, acceleration, pulse bounds and mechanical limits, not a
-physical servo. The browser test checks the actual new input and target sequence,
-short impulses, direction changes, capture loss and limits. No UNO firmware,
-UART/JSON/baud, camera speed/acceleration or motor/lease logic has been changed
-in this patch; the embedded ESP32 cockpit is regenerated from the modified
-page. `make test` verifies the browser and host replay.
+physical servo. The historical browser test checked the then-current input and target sequence,
+short impulses, direction changes, capture loss and limits. The #45 patch changed only the browser; this historical replay remains a
+regression comparison. #61 changes the matched firmware as described above.
 
 This targets the specific intermediate-waypoint and mouse sampling effects.
 Actual command-delivery delay, missed main-loop ticks (see #34), LED interrupt
@@ -114,7 +202,7 @@ the owner's comparison; #45 should stay open until then.
 ## Tests
 
 `make test` runs the production fixed-point implementation with injected
-time: simultaneous updates, boundary and rollover handling, missing
+time: directional renewals, exact braking/hold, lease, absolute override, simultaneous updates, boundary and rollover handling, missing
 ticks, clamping, incremental/absolute input, randomized target changes,
 speed/acceleration invariants, exact 45°/s steady cruise on both axes at
 20 ms ticks, target convergence and hold.
@@ -126,7 +214,8 @@ For CPU-level integration on Linux, also run
 virtual camera servo pin pulse widths during synthetic serial commands.
 It checks both channels emitting/holding, intermediate movement,
 calibrated endpoint behavior, ignored invalid requests, N106 nudges
-after N5, and progress within the nominal rate ceiling. It runs in the existing optional Linux firmware CI job; automatic
+after N5, ordinary N123 direction/renewal, independent drive neutral,
+N123 neutral and global STOP, and progress within the nominal rate ceiling. It runs in the existing optional Linux firmware CI job; automatic
 CI remains Windows-only. The simulator cannot verify servo torque, load,
 gear friction, supply stability or actual angle.
 

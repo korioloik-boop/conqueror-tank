@@ -320,6 +320,16 @@ void DeviceDriverSet_Servo::DeviceDriverSet_Servo_nudge(uint8_t command)
   camera_mount.nudge(command);
 }
 
+void DeviceDriverSet_Servo::DeviceDriverSet_Servo_manual(int8_t pan, int8_t tilt)
+{
+  camera_mount.manual(pan, tilt, millis());
+}
+
+void DeviceDriverSet_Servo::DeviceDriverSet_Servo_stopDirectional()
+{
+  camera_mount.stopDirectional();
+}
+
 void DeviceDriverSet_Servo::DeviceDriverSet_Servo_Update()
 {
   if (!camera_mount.update(millis())) return;

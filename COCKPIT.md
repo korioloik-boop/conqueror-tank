@@ -3,14 +3,14 @@
 The same self-contained page is served by the ESP32 and host proxy. No CDN,
 external fonts, app installation or private photographs are used. The camera
 image is central; the orientation diagram is an SVG illustration of the robot.
-It displays **last requested** camera targets, not feedback from the servos.
-A new page or disconnected link has unknown targets. Use **Center** (90° on
-both axes) before directional camera input; touch sliders can also set absolute
-targets. The tilt range is 30–110°; pan 0–180°. The UNO owns the bounded,
-accelerated nominal 45°/s camera interpolation ([details](CAMERA_MOTION.md)).
-Mouse and stick magnitude does not set camera speed. Brief direction requests
-are converted to bounded N5 angle targets without catching up on delayed ticks.
-Releasing input lets the firmware settle at the most recently requested target.
+It displays **last requested** absolute position or direction, not feedback
+from the servos. A new page or a directional move has unknown absolute angles.
+**Center** and touch sliders request absolute N5 angles; manual direction
+works without a guessed browser heading. The tilt range is 30–110°; pan
+0–180°. The UNO owns the bounded accelerated nominal 45°/s camera trajectory.
+Mouse/arrows and right stick send a renewable [N123 two-axis direction](CAMERA_MOTION.md#manual-camera-arcade-intent-61),
+not repeated angle targets or speed commands. Release brakes and holds locally;
+a still-held drive intent is independent.
 
 ## Session
 
@@ -26,7 +26,8 @@ otherwise Keyboard. Changing profiles stops a running manual command; gamepad
 reconnect or focus loss requires all sticks and buttons to return to neutral.
 The STOP button and Space are available to the admitted operator. Stale video, lost socket,
 page blur/hide and pointer capture/fullscreen exit clear pending input. The
-existing independent firmware and proxy pilot leases are unchanged.
+existing motor lease remains, and the directional camera has a separate short
+independent lease in the proxy, ESP32 and UNO.
 
 | Profile | Movement | Camera |
 | --- | --- | --- |
@@ -39,9 +40,10 @@ PWM, returning to empty on neutral. For keyboard/touch it shows the selected
 maximum PWM, not a speed/RPM measurement. All manual UI profiles send
 [N122 normalized body intent](docs/manual-motion-intent.md); the UNO owns
 the paired-track mixer and existing ramp. Analog drive updates and
-directional/slider camera commands are coalesced at roughly 150 ms to avoid
+directional camera renewals and latest slider commands use roughly 150 ms to avoid
 flooding the 9600-baud UART. A neutral release and STOP bypass that throttle.
-N120 remains available as a backward-compatible low-level command; the
+Ordinary release of N122 sends drive-only neutral; N123 has its own camera-only
+neutral. N100/N110 remains a global STOP. N120 remains available as a backward-compatible low-level command; the
 independent DS4 scheme is removed from this experimental cockpit only.
 
 ### Input snapshots and normalization (#45)
@@ -62,9 +64,9 @@ servo and motor trajectories, with no additional software inertia.
 - Pointer-lock mouse displacement, arrow-key look intent, pending touch angles
   and gamepad look intent each retain separate state. The selected profile's
   existing 150 ms camera tick reads a snapshot once. Arrow direction has
-  priority on the same axis only. The short mouse displacement window and
-  single braking lead from [camera smoothing](CAMERA_MOTION.md#directional-cockpit-waypoint-smoothing-45)
-  remain unchanged; touch still consumes the latest absolute angle.
+  priority on the same axis only. The short mouse displacement window from
+  #45 is retained, but the browser no longer generates intermediate angles
+  or a braking lead; touch still consumes the latest absolute angle.
 - Each standard gamepad poll copies axes and button states before deriving
   button edges or direction. The left stick uses the circular 0.35 dead
   zone and rescales radial magnitude for proportional maximum PWM. Arcade drive
@@ -77,13 +79,15 @@ servo and motor trajectories, with no additional software inertia.
   Re-arming requires both stick pairs to return inside their radial dead zone
   (including combined diagonal displacement), other axes and every button
   neutral. Stale pad look snapshots are discarded at the neutral gate.
+  An exceptional direction outcome requires only the camera stick to
+  re-arm; drive release and STOP remain available.
 
 All focus, profile, pointer capture, session loss and STOP handling clears
 pending input as before. A 150 ms rate limit applies to intermediate keyboard
 turn-intent updates; ordinary key edges remain immediate. No new physical
 motion model, firmware speed or mechanical calibration is introduced. Host tests exercise
 actual browser handlers, radial boundary/diagonal cases, copied pad snapshots,
-body-demand mapping, STOP/re-arm and the existing camera waypoint sequence. Physical
+body-demand mapping, STOP/re-arm and independent camera direction/neutral. Physical
 controller behavior still requires the owner's ordinary stationary comparison.
 
 ### Continuous Arcade drive (#55 / #57)
@@ -129,6 +133,8 @@ steering request after its source is released.
   no more often than 150 ms, without a catch-up burst; key edges and cap
   changes retain immediate submission. A busy browser can delay an intermediate
   update; the elapsed-time calculation never creates a sequence of late targets.
+  A pending turn last updated 1500 ms or more ago is stale: stop and
+  require fresh key input instead of sending a new body demand.
 - With W/S held, full A/D deflection is limited to the old 3:1 forward/turn
   body-vector ratio (approximately 2:1 outer/inner track target), with the
   same selected radial cap. A/D alone requests a pivot with its magnitude
@@ -183,7 +189,7 @@ The mock reports clearly labeled synthetic telemetry, not measurements.
 
 Run `python tools/firmware.py test`. The real embedded script is tested in a
 DOM/event double for stale video, profile switches, speed cap and analog
-mapping, explicit capture, focus loss, mouse magnitude-independent targets,
+mapping, explicit capture, focus loss, mouse magnitude-independent directions,
 servo limits, controller disconnect/neutral and diagnostic counters. Loopback
 HTTP tests check the authorized diagnostic forwarding and bounded errors.
 The local mock `python tools/mock_tank.py` serves the cockpit at

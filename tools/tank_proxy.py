@@ -238,19 +238,36 @@ async def stream(request):
 # ---- Sole WebSocket and independent pilot renewal -------------------------
 MOTION = {1, 2, 3, 4, 101, 102, 120, 122}
 STOP = '{"H":"t","N":100}'
+DRIVE_NEUTRAL = '{"N":122,"D1":0,"D2":0}'
+CAMERA_NEUTRAL = '{"N":123,"D1":0,"D2":0}'
 PILOT_TTL = 1.5
+CAMERA_TTL = .45
 
 def _command(data):
     if len(data.encode("utf-8")) > 95:
         return None
     try:
         obj = json.loads(data)
-        return obj if isinstance(obj, dict) and type(obj.get("N")) is int else None
+        if not isinstance(obj, dict):
+            return None
+        opcode = obj.get("N")
+        # New intent opcodes use JSON whole-valued numbers, like cJSON.
+        if type(opcode) is float and opcode in (122, 123):
+            obj["N"] = int(opcode)
+        return obj if type(obj.get("N")) is int else None
     except (ValueError, TypeError):
         return None
 
+def _whole_number(value, lo, hi):
+    return type(value) in (int, float) and lo <= value <= hi and value == int(value)
+
+
 def _valid_arcade(obj):
-    return all(type(obj.get(k)) is int and -1000 <= obj[k] <= 1000 for k in ("D1", "D2"))
+    return all(_whole_number(obj.get(k), -1000, 1000) for k in ("D1", "D2"))
+
+
+def _valid_camera_intent(obj):
+    return all(_whole_number(obj.get(k), -1, 1) for k in ("D1", "D2"))
 
 
 def _motion_stop(obj):
@@ -266,6 +283,9 @@ class Control:
         self.up=upstream
         self.pilot=False
         self.pilot_at=0.0
+        self.arcade=False
+        self.camera=False
+        self.camera_at=0.0
         self.lock=asyncio.Lock()
 
     async def _send(self,data):
@@ -280,7 +300,14 @@ class Control:
     async def _expire(self,now):
         if self.pilot and now-self.pilot_at>=PILOT_TTL:
             self.pilot=False
-            await self._send(STOP)
+            if self.arcade:
+                await self._send(DRIVE_NEUTRAL)
+            else:
+                self.camera=False
+                await self._send(STOP)
+        if self.camera and now-self.camera_at>=CAMERA_TTL:
+            self.camera=False
+            await self._send(CAMERA_NEUTRAL)
 
     async def send(self,data):
         async with self.lock:
@@ -292,8 +319,21 @@ class Control:
             if obj is None:return False
             n=obj["N"]
             if n in (100,110):
-                self.pilot=False
+                self.pilot=self.camera=False
                 return await self._send(data)
+            if n==123:
+                if not _valid_camera_intent(obj):return False
+                if not obj["D1"] and not obj["D2"]:
+                    self.camera=False
+                    return await self._send(CAMERA_NEUTRAL)
+                ok=await self._send(data)
+                if ok:self.camera=True;self.camera_at=now
+                return ok
+            if n in (5,106):
+                # Explicit absolute/relative positions replace directional mode.
+                ok=await self._send(data)
+                if ok:self.camera=False
+                return ok
             if n==121:
                 if not self.pilot:return False
                 ok=await self._send(data)
@@ -303,9 +343,11 @@ class Control:
                 if n == 122 and not _valid_arcade(obj):return False
                 if _motion_stop(obj):
                     self.pilot=False
+                    if n==122:return await self._send(DRIVE_NEUTRAL)
+                    self.camera=False
                     return await self._send(STOP)
                 ok=await self._send(data)
-                if ok:self.pilot=True;self.pilot_at=now
+                if ok:self.pilot=True;self.pilot_at=now;self.arcade=n==122
                 return ok
             return await self._send(data)
 
@@ -317,8 +359,8 @@ class Control:
 
     async def stop(self):
         async with self.lock:
-            if self.pilot:
-                self.pilot=False
+            if self.pilot or self.camera:
+                self.pilot=self.camera=False
                 await self._send(STOP)
 
 

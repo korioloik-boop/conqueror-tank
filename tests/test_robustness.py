@@ -55,6 +55,19 @@ class ParserTests(unittest.IsolatedAsyncioTestCase):
         for blob in (b"x" * (p.MAX_HEADER+1), b"Content-Length: 99999999\r\n\r\n", part(b"nope")):
             with self.assertRaises(ValueError):
                 await anext(p._iter_mjpeg(Reader([blob])))
+    async def test_manual_wire_integral_numeric_notation(self):
+        for opcode in ("122.0", "123e0"):
+            obj = p._command('{"N":'+opcode+',"D1":1.0,"D2":-1e0}')
+            self.assertIn(obj["N"], (122, 123))
+            self.assertTrue(p._valid_arcade(obj))
+            self.assertTrue(p._valid_camera_intent(obj))
+        for value in (1, 1.0, -1.0, 0.0):
+            self.assertTrue(p._valid_arcade({"D1": value, "D2": value}))
+            self.assertTrue(p._valid_camera_intent({"D1": value, "D2": value}))
+        for invalid in ("1", True, 0.25, None):
+            self.assertFalse(p._valid_arcade({"D1": invalid, "D2": 0}))
+            self.assertFalse(p._valid_camera_intent({"D1": invalid, "D2": 0}))
+
     async def test_embedded_ui_matches(self):
         data = bytes(int(x,16) for x in re.findall(r"0x([a-fA-F0-9]{2})",(ROOT/"esp32-cam-sta/deck_html.h").read_text()))
         self.assertEqual(gzip.decompress(data), (ROOT/"deck/index.html").read_bytes())
@@ -199,7 +212,7 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await ws.send_str('{"N":121}')
         await until(lambda:'{"N":121}' in self.commands)
         await ws.send_str('{"N":122,"D1":1,"D2":-1}')
-        await until(lambda:p.STOP in self.commands)
+        await until(lambda:p.DRIVE_NEUTRAL in self.commands)
         after=len(self.commands)
         # A new explicit demand can drive again; release closes that lease.
         turn='{"N":122,"D1":500,"D2":50}'
@@ -207,6 +220,32 @@ class LiveProxyTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda:turn in self.commands[after:])
         await ws.close()
         await until(lambda:p.STOP in self.commands[after:])
+
+    async def test_camera_direction_and_drive_neutral_are_independent(self):
+        ws=await self.peer(self.A,deck=True)
+        body='{"N":122,"D1":500,"D2":0}'
+        look='{"N":123,"D1":-1,"D2":1}'
+        await ws.send_str(body);await until(lambda:body in self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands)
+        await ws.send_str(p.DRIVE_NEUTRAL);await until(lambda:p.DRIVE_NEUTRAL in self.commands)
+        after=len(self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands[after:])
+        self.assertNotIn(p.STOP,self.commands)
+        await ws.send_str(body);await until(lambda:body in self.commands[after:])
+        await ws.send_str(p.CAMERA_NEUTRAL);await until(lambda:p.CAMERA_NEUTRAL in self.commands)
+        await ws.send_str('{"N":121}');await until(lambda:'{"N":121}' in self.commands)
+        self.assertNotIn(p.STOP,self.commands)
+        # Ordinary release/no next camera sample cannot keep the mount moving;
+        # the drive permission remains separate until the operator releases it.
+        after=len(self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands[after:])
+        await until(lambda:p.CAMERA_NEUTRAL in self.commands[after:],1.2)
+        self.assertNotIn(p.STOP,self.commands)
+        await ws.send_str(p.DRIVE_NEUTRAL)
+        await until(lambda:p.DRIVE_NEUTRAL in self.commands[after:])
+        after=len(self.commands)
+        await ws.send_str(look);await until(lambda:look in self.commands[after:])
+        await ws.close();await until(lambda:p.STOP in self.commands[after:])
 
     async def test_read_only_request_does_not_claim_session(self):
         async with await self.request("video-diag",self.A) as r:self.assertEqual(r.status,409)

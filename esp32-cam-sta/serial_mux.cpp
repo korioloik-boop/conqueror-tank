@@ -4,6 +4,7 @@
 #include "network_transport.h"
 #include "command_dispatch.h"
 #include "manual_motion_wire.h"
+#include "camera_intent_wire.h"
 #include "cJSON.h"
 
 static String rx_uno;
@@ -37,7 +38,7 @@ static cd::Frame parse_frame(const char *blob) {
   const size_t len=strlen(blob);
   if(!len || len>cd::MaxPayload)return f;
   auto* doc=cJSON_ParseWithOpts(blob,nullptr,true);
-  if(!doc||!cJSON_IsObject(doc)||!number_in(doc,"N",1,manual_motion_wire::Opcode)){cJSON_Delete(doc);return f;}
+  if(!doc||!cJSON_IsObject(doc)||!number_in(doc,"N",1,camera_intent_wire::Opcode)){cJSON_Delete(doc);return f;}
   const int n=number(doc,"N");
   f.opcode=uint8_t(n);
   cd::Kind kind=cd::Kind::Invalid;
@@ -68,9 +69,15 @@ static cd::Frame parse_frame(const char *blob) {
         number_in(doc,"D2",-manual_motion_wire::Scale,manual_motion_wire::Scale),
         number(doc,"D1"), number(doc,"D2"));
       if(input != manual_motion_wire::Kind::Invalid) {
-        kind=cd::Kind::DriveLatest;
-        priority_stop=input==manual_motion_wire::Kind::Neutral;
+        kind=input==manual_motion_wire::Kind::Neutral?cd::Kind::DriveNeutral:cd::Kind::DriveLatest;
       }
+      break;
+    }
+    case camera_intent_wire::Opcode: {
+      const auto input=camera_intent_wire::classify(
+        number_in(doc,"D1",-1,1)&&number_in(doc,"D2",-1,1),number(doc,"D1"),number(doc,"D2"));
+      if(input!=camera_intent_wire::Kind::Invalid)
+        kind=input==camera_intent_wire::Kind::Neutral?cd::Kind::CameraNeutral:cd::Kind::CameraLatest;
       break;
     }
     case 5:
@@ -90,8 +97,11 @@ static cd::Frame parse_frame(const char *blob) {
     default: break;
   }
   cJSON_Delete(doc);
-  // Preserve the established neutral/STOP normalization.
+  // Legacy neutral remains global STOP; the two manual streams have
+  // separate canonical domain-only neutral frames.
   if(priority_stop)return stop_frame(uint8_t(n));
+  if(kind==cd::Kind::DriveNeutral)return cd::driveNeutralFrame();
+  if(kind==cd::Kind::CameraNeutral)return cd::cameraNeutralFrame();
   if(kind!=cd::Kind::Invalid)f.assign(kind,uint8_t(n),blob,len);
   return f;
 }
@@ -102,7 +112,7 @@ static cd::Frame parse_frame(const char *blob) {
 static uint32_t tx_at=0, tx_span=0;
 static bool uart_write(const cd::Frame& f,bool urgent,uint32_t now) {
   if(!urgent && uint32_t(now-tx_at)<tx_span)return false;
-  const int reserve=urgent?0:int(sizeof("{\"N\":100}")-1);
+  const int reserve=urgent?0:int(sizeof(cd::CameraNeutralBytes)-1);
   if(Serial2.availableForWrite()<int(f.len)+reserve)return false;
   const uint32_t elapsed=uint32_t(now-tx_at);
   const uint32_t remaining=elapsed<tx_span?tx_span-elapsed:0;

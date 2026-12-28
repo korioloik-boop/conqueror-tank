@@ -156,6 +156,8 @@ console.log("Arcade intent: radial dead zone, bounded signed direction, symmetry
 // Real page functions and event handlers; no external controller or hardware.
 document.hidden=false;run('videoState(true,"LIVE");halt();selectProfile("keyboard",true)');
 const last=()=>JSON.parse(sent.at(-1));
+const driveNeutral=()=>assert.deepEqual(last(),{N:122,D1:0,D2:0});
+const look=(pan,tilt)=>assert.deepEqual(last(),{N:123,D1:pan,D2:tilt});
 const key=(name,code,up=false,repeat=false,extra={})=>{
   let prevented=false;
   events.get(up?"keyup":"keydown")({key:name,code,repeat,...extra,preventDefault(){prevented=true;}});
@@ -182,9 +184,9 @@ expectNoSend(()=>turnTick(1000)); // saturated virtual axis does not spam
 key("+","Equal");assert.equal(run("selectedCap"),60);assert.equal(run(`demandPWM(${last().D1},${last().D2})`),153);
 // Releasing just the turn key is immediate straight motion, no virtual decay.
 key("a","KeyA",true);assert.deepEqual(last(),{H:"t",N:122,D1:600,D2:0});
-key("w","KeyW",true);assert.equal(last().N,100);
+key("w","KeyW",true);driveNeutral();
 expectNoSend(()=>turnTick(1000));
-key("w","KeyW");key(" ","Space");assert.equal(last().N,100);expectNoSend(()=>key("w","KeyW",false,true));key("w","KeyW");key("s","KeyS");assert.equal(last().N,100);
+key("w","KeyW");key(" ","Space");assert.equal(last().N,100);expectNoSend(()=>key("w","KeyW",false,true));key("w","KeyW");key("s","KeyS");driveNeutral();
 key("w","KeyW",true);key("s","KeyS",true);run('halt()');
 // At full virtual deflection all 16 held-key combinations agree with the
 // existing discrete compatibility mapping. Opposite directions cancel the
@@ -210,17 +212,17 @@ const lateStart=sent.length;turnTick(1200);assert.equal(sent.length,lateStart+1)
 assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-502});
 // Opposing A/D cancel immediately; release one while the other is held
 // starts only the new direction, without carrying the previous magnitude.
-key("d","KeyD");assert.equal(last().N,100);
+key("d","KeyD");driveNeutral();
 expectNoSend(()=>turnTick(300));
 key("a","KeyA",true);assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:50});
-key("d","KeyD",true);assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+key("d","KeyD",true);driveNeutral();expectNoSend(()=>turnTick(500));
 // W/S is immediate even while A/D progresses. Reverse diagonals retain
 // the previous rear-path convention and never exceed the established cap.
 key("s","KeyS");assert.deepEqual(last(),{H:"t",N:122,D1:-502,D2:0});
 key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:-502,D2:17});
 turnTick(300);assert.deepEqual(last(),{H:"t",N:122,D1:-476,D2:159});
 key("s","KeyS",true);assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-50});
-key("a","KeyA",true);assert.equal(last().N,100);
+key("a","KeyA",true);driveNeutral();
 // Opt-in G belongs only to a truly straight held-key intent. Both opposite
 // steering keys still represent deliberate steering, not explicit straight.
 element("gyroAssist").checked=true;element("gyroAssist").onchange();
@@ -229,7 +231,7 @@ key("d","KeyD");assert(!("G" in last()));assert(last().D2>0);
 key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:502,D2:0});
 key("d","KeyD",true);assert(last().D2<0 && Math.abs(last().D2)<159 && !("G" in last()));
 key("a","KeyA",true);assert.equal(last().G,1);
-key("w","KeyW",true);assert.equal(last().N,100);
+key("w","KeyW",true);driveNeutral();
 element("gyroAssist").checked=false;element("gyroAssist").onchange();
 // Never issue commands or swallow native keyboard shortcuts/IME events.
 for(const [name,code,modifier] of [["w","KeyW","ctrlKey"],["s","KeyS","metaKey"],
@@ -239,7 +241,7 @@ for(const [name,code,modifier] of [["w","KeyW","ctrlKey"],["s","KeyS","metaKey"]
 }
 key("w","KeyW");key("d","KeyD");assert.equal(last().N,122);
 assert.equal(key("Control","ControlLeft",false,false,{ctrlKey:true}),false);
-assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+driveNeutral();expectNoSend(()=>turnTick(500));
 expectNoSend(()=>key("w","KeyW",false,true)); // held before shortcut cannot restart
 key("Control","ControlLeft",true);
 expectNoSend(()=>key("d","KeyD",false,true));
@@ -261,7 +263,7 @@ key(" ","Space");assert.equal(last().N,100);assert(!run('pilotIntent'));
 key("w","KeyW");key("a","KeyA");
 const input={tagName:"INPUT"};
 document.activeElement=input;events.get("focusin")({target:input});
-assert.equal(last().N,100);expectNoSend(()=>turnTick(500));
+driveNeutral();expectNoSend(()=>turnTick(500));
 expectNoSend(()=>assert.equal(key("w","KeyW",false,false,{target:input}),false));
 document.activeElement=null;
 expectNoSend(()=>key("a","KeyA",false,true)); // focus restoration is not a new press
@@ -275,13 +277,13 @@ assert.equal(last().N,100);expectNoSend(()=>turnTick(500));document.hidden=false
 expectNoSend(()=>key("d","KeyD",false,true));
 key("w","KeyW",true);key("d","KeyD",true);
 key("a","KeyA");assert.deepEqual(last(),{H:"t",N:122,D1:0,D2:-50}); // fresh press
-key("a","KeyA",true);assert.equal(last().N,100);
+key("a","KeyA",true);driveNeutral();
 // A held key pressed at a zero cap is not deferred until cap is raised.
 run('selectedCap=0;renderSpeed()');expectNoSend(()=>key("d","KeyD"));
 expectNoSend(()=>key("+","Equal"));expectNoSend(()=>turnTick(500));
 assert.equal(run('inputSources.keyboard.driveKeys.size'),0);
 key("d","KeyD",true);
-key("d","KeyD");assert(last().N===122 && last().D2>0);key("d","KeyD",true);assert.equal(last().N,100);
+key("d","KeyD");assert(last().N===122 && last().D2>0);key("d","KeyD",true);driveNeutral();
 console.log("Virtual WASD: paced turn growth, immediate release, all key combinations, gyro and modifier/focus gates");
 run("selectedCap=60;renderSpeed();centerCamera()");assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
 expectNoSend(()=>{key("ArrowUp","ArrowUp");tick(150);key("ArrowUp","ArrowUp",true);});
@@ -290,44 +292,48 @@ element("feed").requestPointerLock=()=>{document.pointerLockElement=element("fee
 element("feed").onclick();
 assert.equal(run("locked()"),true);
 assert.equal(wheel(-1),true);assert.equal(run("selectedCap"),70);
-key("ArrowUp","ArrowUp");tick(150);assert.equal(last().N,5);assert.equal(last().D1,2);assert.equal(last().D2,84);
-key("ArrowUp","ArrowUp",true);
+key("ArrowUp","ArrowUp");tick(150);look(0,-1);
+assert.equal(run("tiltKnown"),false);assert.equal(element("tiltRead").textContent,"↑");
+key("ArrowUp","ArrowUp",true);look(0,0); // immediate all-axis release
+expectNoSend(()=>tick(150));assert.equal(element("tiltRead").textContent,"—");
 run('centerCamera()');
-element("feed").mousemove({movementX:3,movementY:0});tick(150);assert.equal(last().D2,84);
-run('centerCamera()');
-element("feed").mousemove({movementX:900,movementY:0});tick(150);assert.equal(last().D2,84);
-tick(200);expectNoSend(()=>tick(150));
-// A single one-pixel event cannot start a camera move; a sequence of small
-// signed deltas does. Renewed movement on both axes gets only one bounded
-// braking lead, then the original 6/7-degree cadence at 150 ms.
+element("feed").mousemove({movementX:3,movementY:0});tick(150);look(-1,0);
+assert.deepEqual(Array.from(run('[panKnown,tiltKnown]')),[false,true]); // tilt still goes to Center
+run('centerCamera()');assert.deepEqual(last(),{H:"t",N:5,D1:3,D2:90});
+element("feed").mousemove({movementX:900,movementY:0});tick(150);look(-1,0);
+tick(200);look(0,0);expectNoSend(()=>tick(150));
+// One pixel does not establish movement; small repeated signed events do.
+// A sustained diagonal is one two-axis direction per existing tick, never
+// a sequence of browser-computed N5 waypoints or a magnitude-based speed.
 run('centerCamera()');
 element("feed").mousemove({movementX:1,movementY:-1});expectNoSend(()=>tick(150));
-function dualMouse(expectAngle) {
+for(let i=0;i<4;i++){
   const start=sent.length;element("feed").mousemove({movementX:1,movementY:-1});tick(150);
-  assert.deepEqual(sent.slice(start).map(x=>JSON.parse(x)),[
-    {H:"t",N:5,D1:1,D2:expectAngle},{H:"t",N:5,D1:2,D2:expectAngle}]);
+  assert.deepEqual(sent.slice(start).map(JSON.parse),[{N:123,D1:-1,D2:-1}]);
 }
-for(const target of [84,74,67,60]) dualMouse(target);
-assert.equal(run('camLeadUsed.pan && camLeadUsed.tilt'),true);
-expectNoSend(()=>tick(150)); // no renewed input: no new goal after expiry
-// One mouse impulse spanning two timer ticks is not sustained fresh input.
-run('centerCamera()');element("feed").mousemove({movementX:3,movementY:0});tick(0);assert.equal(last().D2,84);
-tick(150);assert.equal(last().D2,77);assert.equal(run('camLeadUsed.pan'),false);
-// Reversal starts a new bounded direction (no stale lead), and center resets
-// residual small deltas from a previously captured input.
-element("feed").mousemove({movementX:-2,movementY:0});tick(150);assert.equal(last().D2,83);
+tick(150);look(0,0);expectNoSend(()=>tick(150));
+run('centerCamera()');element("feed").mousemove({movementX:3,movementY:0});tick(0);look(-1,0);
+tick(150);look(-1,0); // periodic renewal within the short input window
+element("feed").mousemove({movementX:-2,movementY:0});tick(150);look(1,0);
 run('centerCamera()');element("feed").mousemove({movementX:1,movementY:0});
 run('centerCamera()');element("feed").mousemove({movementX:1,movementY:0});expectNoSend(()=>tick(150));
-run('setServo("tilt",108)');element("feed").mousemove({movementX:0,movementY:3});tick(150);assert.equal(last().D2,110);
-element("feed").mousemove({movementX:0,movementY:3});expectNoSend(()=>tick(150));
-// The two desktop look sources share a snapshot, not state: an arrow on one
-// axis overrides opposing mouse input on that axis only. Neither affects WASD.
+// The planner, not a guessed browser heading, enforces physical limits.
+run('setServo("tilt",108)');element("feed").mousemove({movementX:0,movementY:3});tick(150);look(0,1);
+element("feed").mousemove({movementX:0,movementY:3});tick(150);look(0,1);
+assert(!run('tiltKnown'));
+// Desktop arrow and mouse sources combine without affecting WASD.
 run('centerCamera()');key("ArrowLeft","ArrowLeft");
 const desktopStart=sent.length;element("feed").mousemove({movementX:25,movementY:-25});tick(150);
-assert.deepEqual(sent.slice(desktopStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:96},{H:"t",N:5,D1:2,D2:84}]);
+assert.deepEqual(sent.slice(desktopStart).map(JSON.parse),[{N:123,D1:1,D2:-1}]);
 assert.equal(run('readKeyboardSnapshot().forward'),0);
-assert.equal(run('readKeyboardSnapshot().turn'),0);key("ArrowLeft","ArrowLeft",true);
-key("w","KeyW");events.get("blur")();
+assert.equal(run('readKeyboardSnapshot().turn'),0);
+key("w","KeyW");key("w","KeyW",true);driveNeutral();assert(run('cameraActive()'));
+key("ArrowLeft","ArrowLeft",true);tick(150);look(0,0);
+// Camera-only focus loss cancels direction and capture without a motor request.
+key("ArrowDown","ArrowDown");tick(150);look(0,1);document.exitPointerLock();
+assert.equal(last().N,100);assert(!run('cameraActive()'));
+element("feed").onclick();assert(run('locked()'));
+key("ArrowDown","ArrowDown");tick(150);look(0,1);events.get("blur")();
 assert.equal(last().N,100);assert.equal(run("locked()"),false);
 expectNoSend(()=>key("w","KeyW",false,true));
 expectNoSend(()=>{key("ArrowDown","ArrowDown");tick(150);});
@@ -338,7 +344,7 @@ run('setServo("tilt",180)');assert.equal(last().D2,110);
 expectNoSend(()=>{element("pan").oninput({target:{value:"42"}});element("pan").oninput({target:{value:"45"}});});
 tick(150);assert.equal(last().D2,135);
 element("pan").oninput({target:{value:"20"}});events.get("blur")();expectNoSend(()=>tick(150));
-run('selectProfile("keyboard");selectedCap=10;renderSpeed()');key("w","KeyW");key("-","Minus");assert.equal(last().N,100);
+run('selectProfile("keyboard");selectedCap=10;renderSpeed()');key("w","KeyW");key("-","Minus");driveNeutral();
 expectNoSend(()=>key("+","Equal"));
 run('selectProfile("gamepad")');
 const gp={index:0,id:"Synthetic DS4",connected:true,mapping:"standard",axes:[0,-1,0,0],buttons:Array.from({length:17},()=>({pressed:false}))};
@@ -371,7 +377,7 @@ gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
 gp.buttons[3].pressed=false;expectNoSend(()=>poll()); // held directional stick cannot restart after STOP
 gp.axes=[0,0,0,0];poll();gp.axes[1]=-.675;poll();assert.equal(last().N,122);
 expectNoSend(()=>{key("w","KeyW");key("+","Equal");wheel(-1);});
-gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
+gp.axes=[0,0,0,0];poll();driveNeutral();assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
 // A gradual intended turn changes normalized body demand, not camera,
 // and retains the 150 ms analog throttle.
 gp.axes=[0,-.8,0,0];poll();
@@ -383,29 +389,36 @@ assert(last().D2>0);
 expectNoSend(()=>poll(150)); // steady target coalesces
 gp.axes=[.10,-.8,0,0];poll();
 assert.deepEqual([last().D1,last().D2],demand(.10,-.8));
-gp.axes=[0,0,0,0];poll(1);assert.equal(last().N,100); // neutral bypasses throttle
+gp.axes=[0,0,0,0];poll(1);driveNeutral(); // neutral bypasses throttle
 // Full diagonal sends a bounded radial body vector; actual track mixing is
 // checked in the production UNO C++ mixer test.
 gp.axes=[1,-1,0,0];poll();assert.deepEqual(last(),{H:"t",N:122,D1:707,D2:707});
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"100");
-gp.axes=[0,0,0,0];poll();assert.equal(last().N,100);
-run('centerCamera()');poll();gp.axes[2]=.39;poll();tick(150);assert.equal(last().D2,84);
-run('centerCamera()');gp.axes=[0,0,0,0];poll();gp.axes[2]=1;poll();tick(150);assert.equal(last().D2,84);
-// Right-stick circular dead zone and eight-way look, with unchanged per-axis
-// fixed rate independent of magnitude. No frame from a neutral radial pair.
+gp.axes=[0,0,0,0];poll();driveNeutral();
+run('centerCamera()');poll();gp.axes[2]=.39;poll();tick(150);look(-1,0);
+run('centerCamera()');gp.axes=[0,0,0,0];poll();gp.axes[2]=1;poll();tick(150);look(-1,0);
+// Radial dead zone and eight-way fixed-sign camera direction, independent
+// of stick magnitude. Neutral pair does not send an idle heartbeat.
 run('centerCamera()');gp.axes=[0,0,0,0];poll();gp.axes=[0,0,.24,-.24];poll();expectNoSend(()=>tick(150));
 let lookStart=sent.length;gp.axes=[0,0,.3,-.3];poll();tick(150);
-assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:84},{H:"t",N:5,D1:2,D2:84}]);
+assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{N:123,D1:-1,D2:-1}]);
 lookStart=sent.length;gp.axes=[0,0,.9,-.9];poll();tick(150);
-assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{H:"t",N:5,D1:1,D2:74},{H:"t",N:5,D1:2,D2:74}]);
+assert.deepEqual(sent.slice(lookStart).map(JSON.parse),[{N:123,D1:-1,D2:-1}]);
 // STOP/neutral gate does not retain a stale camera snapshot while rearming.
 run('halt(true)');assert.equal(last().N,100);expectNoSend(()=>tick(150));
 gp.axes=[0,0,0,0];poll();expectNoSend(()=>tick(150));
-// In the sole Arcade profile the right stick remains camera-only,
-// regardless of what the removed legacy track preference used to be.
-gp.axes=[0,0,0,0];poll();gp.axes=[0,0,0,-1];poll();
-expectNoSend(()=>{gp.axes=[0,0,0,-.8];poll();});
+// Drive and camera can be held, renewed and released independently.
 gp.axes=[0,-1,0,-1];poll();assert.deepEqual(last(),{H:"t",N:122,D1:1000,D2:0});
+tick(150);look(0,-1);
+gp.axes=[0,0,0,-.8];poll();driveNeutral();assert(run('cameraActive()'));
+tick(150);look(0,-1);
+gp.axes=[0,-1,0,0];poll();look(0,0);assert(run('pilotIntent'));
+expectNoSend(()=>tick(150));
+gp.axes=[0,0,0,-1];poll();driveNeutral();tick(150);look(0,-1);
+// An ordinary missing new gamepad sample releases camera, no replay until
+// a new current sample comes in from the actual poll.
+tick(350);look(0,0);expectNoSend(()=>tick(150));poll();tick(150);look(0,-1);
+// Camera-only loss of the physical pad must trigger global STOP.
 events.get("gamepaddisconnected")({gamepad:gp});pads=[];assert.equal(last().N,100);
 assert.equal(element("speedGauge").attrs["aria-valuenow"],"0");
 pads=[gp];expectNoSend(()=>poll());gp.mapping="";gp.axes=[0,0,0,0];expectNoSend(()=>poll());
@@ -413,7 +426,7 @@ gp.mapping="standard";poll();poll();gp.axes[1]=-1;poll();assert.equal(last().N,1
 run('selectProfile("keyboard")');assert.equal(last().N,100);expectNoSend(()=>poll());
 assert.equal(run('ageP95({bins:[0,0,0,0,0,0]},{bins:[0,3,7,0,0,0]})'),"≤67 ms");
 assert.equal(run('deviceDelta({sample_us:2000,captured:4},{sample_us:1000,captured:1},"captured")'),"—");
-console.log("Cockpit profiles, speed cap, pointer capture, uniform camera target steps, DS4 gates and diagnostic resets passed");
+console.log("Cockpit profiles, speed cap, pointer capture, camera directional renewals and neutral, DS4 gates and diagnostic resets passed");
 
 // Explicit per-command heading request. Default off and never inferred from
 // independent equal track targets. Enabling/disabling stops an active drive.
@@ -427,7 +440,7 @@ run('drive(1)');assert.deepEqual(last(),{H:"t",N:122,D1:502,D2:0,G:1});
 run('drive(2)');assert.equal(last().G,1);assert.equal(last().D1,-502);
 run('drive(3)');assert(!("G" in last()));
 run('drive(5)');assert(!("G" in last()));
-run('drive(9)');assert.equal(last().N,100);
+run('drive(9)');driveNeutral();
 run('selectProfile("touch");drive(1)');assert.equal(last().G,1);
 run('selectProfile("gamepad")');
 gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,0];poll();
@@ -484,6 +497,9 @@ outcome("accepted",5,42);
 outcome("expired",5,42);
 assert.equal(run("panKnown"),false);
 assert.equal(run("pilotIntent"),true);
+run('sendCameraIntent(1,0)');look(1,0);outcome("accepted",123,43);
+outcome("expired",123,43);look(0,0);assert(run('pilotIntent')&&!run('cameraActive()'));
+assert(run('padCameraNeedsNeutral'));
 outcome("busy",122);
 assert.equal(last().N,100);
 assert.equal(run("pilotIntent"),false);
@@ -572,7 +588,16 @@ regression("Neutral pad preserves an explicitly selected mode",()=>{
   // releasing that stick must still issue STOP.
   run('modeClick(1)');poll();poll();
   gp.axes[1]=-1;poll();assert.equal(last().N,122);
-  gp.axes[1]=0;poll();assert.equal(last().N,100);
+  assert(!run("automaticPilot"));
+  gp.axes[1]=0;poll();driveNeutral();
+  // Explicit mode release is still global STOP, not a directional neutral.
+  run('modeClick(1);releaseDrive()');assert.equal(last().N,100);
+  assert(!run("automaticPilot")&&!run("pilotIntent"));
+  // A held STOP on a new explicit mode must still stop it before re-arming.
+  gp.buttons[3].pressed=true;poll();run('modeClick(2)');
+  const before=sent.length;poll();assert.equal(sent.length,before+1);
+  assert.equal(last().N,100);assert(!run("pilotIntent"));
+  gp.buttons[3].pressed=false;poll();
 });
 assert.deepEqual(reviewFailures,[],"Main review regressions");
 run("disconnectSession()");
@@ -584,3 +609,49 @@ assert.match(element("diagMore").textContent,/Command acceptance 3 · rejected 1
 run('diagPrevious.network.rx_age_ms=100;viewerSample()');
 assert.equal(element("diagLink").textContent,"Control live");
 console.log("Independent control liveness and acceptance metrics rendered");
+
+// Isolated review regressions: simulated browser inputs and protocol messages;
+// no actual device, transport or hardware involved.
+function reviewCheck(name, check) {
+  try {
+    freshReviewSession();
+    run('halt();selectProfile("keyboard");videoState(true,"LIVE")');
+    check();
+    console.log("Review regression: "+name+" passed");
+  } catch(e) {
+    console.error("Review regression: "+name+" FAILED: "+e.message);
+    process.exitCode=1;
+  }
+}
+reviewCheck("camera status preserves drive release and STOP",()=>{
+  run('selectProfile("gamepad")');
+  pads=[gp];gp.axes=[0,0,0,0];gp.buttons.forEach(b=>b.pressed=false);poll();
+  gp.axes=[0,-.8,0,-.8];poll();tick(150);look(0,-1);
+  outcome("accepted",123,100);outcome("expired",123,100);look(0,0);
+  assert(run('pilotIntent'));
+  // The held right stick is not allowed to restart the camera, but the
+  // ordinary left-stick release and STOP button must remain usable.
+  gp.axes=[0,0,0,-.8];poll();driveNeutral();
+  assert(!run('pilotIntent'));expectNoSend(()=>tick(150));
+  gp.axes=[0,-.8,0,-.8];poll();assert.equal(last().N,122);
+  // Center only the camera stick; the held drive command remains valid.
+  gp.axes=[0,-.8,0,0];poll();gp.axes=[0,-.8,0,-.8];poll();tick(150);look(0,-1);
+  gp.buttons[3].pressed=true;poll();assert.equal(last().N,100);
+  gp.buttons[3].pressed=false;poll();
+  // A second STOP edge works even during global neutral gate.
+  const before=sent.length;gp.buttons[3].pressed=true;poll();assert.equal(sent.length,before+1);assert.equal(last().N,100);
+  gp.buttons[3].pressed=false;
+});
+reviewCheck("delayed steering timer cannot resume a stale pilot",()=>{
+  key("d","KeyD");assert.equal(last().N,122);
+  const old=sent.length;turnTick(2000);
+  assert(!sent.slice(old).map(JSON.parse).some(x=>x.N===122 && (x.D1||x.D2)),
+         "stale virtual steering issued a fresh nonzero body command");
+  assert(!run('pilotIntent'));assert.equal(run('inputSources.keyboard.driveKeys.size'),0);
+  expectNoSend(()=>key("d","KeyD",false,true));key("d","KeyD",true);
+  key("d","KeyD");assert.equal(last().N,122);
+  // An ordinary key edge may be delivered before the delayed timer.
+  now+=2000;key("w","KeyW");assert.equal(last().N,100);
+  assert.equal(run("inputSources.keyboard.driveKeys.size"),0);
+  key("d","KeyD",true);key("w","KeyW",true);
+});

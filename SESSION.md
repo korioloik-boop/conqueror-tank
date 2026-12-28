@@ -31,9 +31,11 @@ requests have no authority without the admitted WS. The ESP marks the session
 draining on WS close or six seconds without WS text activity; video or HTTP
 traffic cannot renew that deadline. The old stream and in-flight HTTP handlers
 must drain and serial close/STOP cleanup finish before another owner is accepted.
-An already-requested camera target remains a requested target, not a measured
-angle. The independent motor lease, UART protocol, baud rate and UNO watchdogs
-are unchanged. Emergency STOP is always available to the admitted operator;
+An already-requested absolute camera target is not a measured angle. Manual
+N123 direction has its own short lease and explicit neutral; global STOP or
+admitted-session close cancels both manual streams. The existing motor lease,
+JSON transport, baud rate and UNO watchdogs remain; N123 is an additional
+command with no automatic replay. Emergency STOP is always available to the admitted operator;
 a refused connection cannot interrupt a valid owner. This is not a new
 physical safety guarantee or hardware timing measurement.
 
