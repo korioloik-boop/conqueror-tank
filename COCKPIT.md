@@ -196,6 +196,10 @@ The local mock `python tools/mock_tank.py` serves the cockpit at
 `http://127.0.0.1:8080/?diag=1&gpdebug=1` with synthetic frames/telemetry and
 logs synthetic websocket commands. It never connects to real hardware.
 
+`python tools/video_browser_test.py` checks the video itself in an installed
+Chromium: decoding, frozen and interrupted streams, reconnection and cleanup.
+See [video test coverage](docs/video-test-coverage.md).
+
 Optional real-browser integration: use an installed Chromium headless-shell
 binary with `python tools/cockpit_browser_smoke.py --chrome PATH` (optionally
 `--screenshots build/ui-smoke`). This launches only a synthetic loopback robot,

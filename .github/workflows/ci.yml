@@ -14,6 +14,7 @@ on:
         options:
           - full
           - uno-linux
+          - browser-linux
 concurrency:
   group: firmware-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.validation }}
   cancel-in-progress: true
@@ -22,7 +23,7 @@ permissions:
 
 jobs:
   host:
-    if: inputs.validation != 'uno-linux'
+    if: inputs.validation != 'uno-linux' && inputs.validation != 'browser-linux'
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +47,28 @@ jobs:
           CXX: ${{ runner.os == 'Windows' && 'clang++' || 'c++' }}
         run: python tools/firmware.py test
 
+  browser:
+    # Manual only, on the Chrome preinstalled in the Linux image.
+    if: inputs.validation == 'full' || inputs.validation == 'browser-linux'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: google-chrome --version
+      - name: Decode simulated video in Chromium, directly and through the proxy
+        run: python tools/video_browser_test.py --chrome "$(command -v google-chrome)"
+      - name: Cockpit controls and sessions in Chromium
+        if: always()
+        run: python tools/cockpit_browser_smoke.py --chrome "$(command -v google-chrome)"
+
   firmware:
+    if: inputs.validation != 'browser-linux'
     # Each platform exercises all profiles; S3 and WROVER share the installed core.
     strategy:
       fail-fast: false

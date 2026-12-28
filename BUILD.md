@@ -140,8 +140,10 @@ for general distribution needs runtime provisioning ([#14](https://github.com/ko
   main-branch CI uses **Windows only**: host regressions plus real UNO, S3 and
   WROVER builds. Open **Actions → Firmware and regression tests → Run workflow**
   and select a ref and `full` for Windows, Linux and macOS 26 (including Linux
-  simavr), or `uno-linux` for just the Linux UNO build and simavr. CI never
-  flashes a board. Feature-branch pushes do not duplicate open PR checks.
+  simavr and the Chromium tests), `uno-linux` for just the Linux UNO build and
+  simavr, or `browser-linux` for just the Chromium tests. CI never flashes a
+  board. [What the video tests cover](docs/video-test-coverage.md).
+  Feature-branch pushes do not duplicate open PR checks.
 - Core install timed out? Retry `setup` without clearing downloads. The wrapper
   sets a 15-minute timeout if none is configured. Override in PowerShell with
   `$env:ARDUINO_NETWORK_CONNECTION_TIMEOUT='30m'` or on Unix with
