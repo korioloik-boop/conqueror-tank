@@ -110,6 +110,8 @@ Windows-only policy is unchanged. No board was flashed or physically operated.
 FastLED's default refresh limit is switched off for the same reason: a second
 colour change within 2.5 ms used to wait inside FastLED after the gap check and
 could then start in the middle of a pulse.
+Instead, the firmware itself skips an update less than 300 us after the previous
+transfer, because the LED needs a 280 us pause, and repeats it on a later loop.
 
 ## Owner A/B comparison (still pending)
 
