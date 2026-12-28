@@ -100,6 +100,8 @@ half PWM. #55 implemented continuous Arcade, inspired by WPILib's
 [DifferentialDrive::ArcadeDriveIK](https://github.com/wpilibsuite/allwpilib/blob/v2026.2.1/wpilibc/src/main/native/cpp/drive/DifferentialDrive.cpp).
 #57 moves the same radially scaled mixing law into UNO. The browser sends
 dimensionless signed forward/turn demand; it no longer sends track geometry.
+Within 10 degrees of straight up or down the stick means exactly straight;
+steering starts from zero at that edge.
 A gentle rightward deflection while moving forward progressively reduces
 the right track without the old sector jump; X alone requests rotation.
 There is integer transport/PWM rounding and 150 ms analog coalescing.

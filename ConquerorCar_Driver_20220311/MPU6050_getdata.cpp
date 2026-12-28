@@ -53,19 +53,45 @@ void MPU6050_getdata::RequestCalibration()
   if (phase != Ready) return;
   phase = Calibrate;
   sampleCount = 0;
-  sum = 0;
+}
+
+bool MPU6050_getdata::collectOffset(int16_t sample)
+{
+  if (!sampleCount) {
+    sum = 0;
+    lowest = highest = sample;
+  }
+  if (sample < lowest) lowest = sample;
+  if (sample > highest) highest = sample;
+  sum += sample;
+  if (++sampleCount < offsetSamples) return false;
+  sampleCount = 0;
+  const int16_t mean = int16_t(sum / offsetSamples);
+  // Being carried or still rolling out is not a zero offset.
+  if (int32_t(highest) - lowest > maxRestSpread || mean > maxOffset || mean < -maxOffset)
+    return false;
+  offset = mean;
+  return true;
 }
 
 void MPU6050_getdata::Tick(bool stationary)
 {
-  if (phase == Ready || phase == Unavailable) return;
-  if (phase == Calibrate && !stationary) {
+  if (phase == Unavailable) return;
+  if (phase >= Calibrate && !stationary) {
     // Do not collect an offset across active movement.
     sampleCount = 0;
-    sum = 0;
     return;
   }
-  if (!schedule.due(millis(), phase == Probe ? 10 : 2)) return;
+  if (!schedule.due(millis(), phase == Ready ? offsetRefreshMs : phase == Probe ? 10 : 2)) return;
+
+  if (phase == Ready) {
+    // The zero offset moves with temperature. Follow it whenever the robot
+    // stands still. A failed read only costs this window, not the sensor.
+    int16_t sample;
+    if (readGyroZ(sample)) collectOffset(sample);
+    else sampleCount = 0;
+    return;
+  }
 
   // Preserve the stock MPU6050 configuration, one operation per invocation.
   bool ok = false;
@@ -98,13 +124,9 @@ void MPU6050_getdata::Tick(bool stationary)
     case Calibrate: {
       int16_t sample;
       ok = readGyroZ(sample);
-      if (ok) {
-        sum += sample;
-        if (++sampleCount == 100) {
-          offset = int16_t(sum / sampleCount);
-          lastTime = millis();
-          phase = Ready;
-        }
+      if (ok && collectOffset(sample)) {
+        lastTime = millis();
+        phase = Ready;
       }
       break;
     }

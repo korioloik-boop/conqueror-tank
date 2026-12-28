@@ -114,7 +114,7 @@ static void calibration() {
     assert((Wire.regs[0x6B] & 0x47) == 1);
     assert((Wire.regs[0x1B] & 0x18) == 0);
     assert((Wire.regs[0x1C] & 0x18) == 0);
-    assert(Wire.gyroReads == 100);
+    assert(Wire.gyroReads >= 100); // then a slower refresh while standing
     imu.RequestCalibration();
     const auto reads = Wire.gyroReads;
     // If the ordinary manual loop is active, don't collect a stationary
@@ -123,7 +123,7 @@ static void calibration() {
     assert(Wire.gyroReads == reads);
     Wire.gyro(-12);
     for (; clockMs < 750; ++clockMs) imu.Tick(true);
-    assert(Wire.gyroReads == reads + 100);
+    assert(Wire.gyroReads >= reads + 100);
     // The ordinary opt-in sample is independent of the legacy accumulator.
     // It uses the actual checked register read, bias and stock yaw sign.
     int32_t rate = 0;

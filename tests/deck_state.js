@@ -385,12 +385,30 @@ gp.axes=[0,0,0,0];poll();driveNeutral();assert.equal(element("speedGauge").attrs
 gp.axes=[0,-.8,0,0];poll();
 assert.equal(last().N,122);assert.equal(last().D2,0);
 assert(Math.abs(run(`demandPWM(${last().D1},${last().D2})`)-maxPWM)<=1);
-gp.axes=[.05,-.8,0,0];expectNoSend(()=>poll(50));
-poll(100);assert.deepEqual([last().D1,last().D2],demand(.05,-.8));
-assert(last().D2>0);
+// A slightly tilted stick still means straight; steering then starts gently.
+gp.axes=[.05,-.8,0,0];expectNoSend(()=>poll(150));
+assert.equal(last().D2,0);
+gp.axes=[.16,-.8,0,0];poll();assert(last().D2>0&&last().D2<demand(.16,-.8)[1]/2);
+const gentle=last().D2;
+gp.axes=[.24,-.8,0,0];expectNoSend(()=>poll(50)); // still paced
+poll(100);assert(last().D2>gentle);
 expectNoSend(()=>poll(150)); // steady target coalesces
-gp.axes=[.10,-.8,0,0];poll();
-assert.deepEqual([last().D1,last().D2],demand(.10,-.8));
+{
+  const bend=(degrees,back=1)=>JSON.parse(run(`JSON.stringify(straightStick({x:${Math.sin(degrees*Math.PI/180)},y:${-back*Math.cos(degrees*Math.PI/180)},strength:1}))`));
+  for(const back of [1,-1])for(const side of [1,-1]){
+    let previous=0;
+    for(let d=0;d<=90;d++){
+      const m=bend(side*d,back),turn=side*m.x;
+      assert(turn>=previous-1e-9&&turn-previous<.04); // no jump at the edge
+      assert(Math.abs(Math.hypot(m.x,m.y)-1)<1e-9);
+      if(d<10)assert.equal(m.x,0);
+      if(d>=45)assert(Math.abs(turn-Math.sin(d*Math.PI/180))<1e-9);
+      if(d<90)assert.equal(Math.sign(m.y),-back);
+      previous=turn;
+    }
+  }
+  assert.deepEqual(JSON.parse(run('JSON.stringify(straightStick({x:0,y:0,strength:0}))')),{x:0,y:0,strength:0});
+}
 gp.axes=[0,0,0,0];poll(1);driveNeutral(); // neutral bypasses throttle
 // Full diagonal sends a bounded radial body vector; actual track mixing is
 // checked in the production UNO C++ mixer test.
@@ -447,12 +465,14 @@ run('selectProfile("touch");drive(1)');assert.equal(last().G,1);
 run('selectProfile("gamepad")');
 gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,0];poll();
 assert.equal(last().G,1);assert.equal(last().D1,1000);
-// A sub-PWM steering component still cancels assistance. The assist bit is
-// part of the target key; do not infer intent from equal rounded outputs.
-gp.axes=[.0001,-1,0,0];expectNoSend(()=>poll(50));
-poll(100);assert.deepEqual(last(),{H:"t",N:122,D1:1000,D2:0});
+// Near-upright keeps assistance; a sub-PWM steering component beyond that
+// zone cancels it. The assist bit is part of the target key; do not infer
+// intent from equal rounded outputs.
+gp.axes=[.1,-1,0,0];expectNoSend(()=>poll(150));
+gp.axes=[Math.tan(10.001*Math.PI/180),-1,0,0];poll();
+assert.deepEqual(last(),{H:"t",N:122,D1:1000,D2:0});
 gp.axes=[0,-1,0,0];poll();assert.equal(last().G,1);
-gp.axes=[.1,-1,0,0];poll();assert(!("G" in last()));assert(last().D2>0);
+gp.axes=[.25,-1,0,0];poll();assert(!("G" in last()));assert(last().D2>0);
 gp.axes=[0,1,0,0];poll();assert.equal(last().G,1);assert.equal(last().D1,-1000);
 gp.axes=[1,0,0,0];poll();assert(!("G" in last()));
 gp.axes=[0,0,0,0];poll();gp.axes=[0,-1,0,-1];poll();

@@ -176,10 +176,10 @@ async def main():
           await ev("__pad.axes=[0,-.675,0,0]");await asyncio.sleep(.3)
           assert any(c.get("N")==122 and c.get("D1")==500 for c in commands[start:])
           assert await ev("speedGauge.getAttribute('aria-valuenow')")=="50"
-          # A small left-stick turn transmits a signed body turn demand.
+          # A left-stick turn beyond the straight zone transmits a signed body turn demand.
           # The right stick still requests camera motion independently.
           start=len(commands)
-          await ev("__pad.axes=[.08,-.675,.8,0]");await asyncio.sleep(.45)
+          await ev("__pad.axes=[.2,-.675,.8,0]");await asyncio.sleep(.45)
           turn=[c for c in commands[start:] if c.get("N")==122]
           assert turn and turn[-1]["D1"]>0 and turn[-1]["D2"]>0
           assert "D3" not in turn[-1] and "D4" not in turn[-1]
